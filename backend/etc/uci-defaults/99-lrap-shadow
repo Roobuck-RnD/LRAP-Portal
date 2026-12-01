@@ -1,0 +1,15 @@
+#!/bin/sh
+# /etc/shadow readable by root only, on the main module and the antenna
+# modules alike. The firmware shipped it as 664, so every account could read
+# root's password hash: the customer's admin over SSH, and the unprivileged
+# shell a customer's remote SSH runs as. dropbear, rpcd, login and passwd all
+# run as root and are unaffected; passwd keeps the mode when it rewrites the
+# file.
+#
+# Run on the first boot of every image, because an upgrade that keeps
+# settings keeps the old file with its old mode. Idempotent.
+
+for f in /etc/shadow /etc/shadow-; do
+	[ -e "$f" ] && chown root:root "$f" && chmod 600 "$f"
+done
+exit 0

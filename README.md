@@ -22,7 +22,7 @@ On the router:
 | `src/utils/http.ts` | Where the pages find the API (`VITE_API_BASE`, or port 9080 of the current host) |
 | `public/`, `index.html` | Static files and the page Vite builds from |
 | `backend/` | `lrapServer`, the Go backend (module `lrap`, standard library only), with its tests |
-| `backend/etc/` | Its procd service (`init.d/lrapServer`), its configuration (`config/lrapServer`) and the `rpcd` and `uhttpd` configuration, `uci-defaults/99-lrap-accounts`, which creates the `admin` account on first boot, and `uci-defaults/99-lrap-firewall`, which puts back OpenWrt's firewall policies (nothing in from the WAN side, nothing forwarded without a forwarding of its own) on first boot and after every upgrade |
+| `backend/etc/` | Its procd service (`init.d/lrapServer`), its configuration (`config/lrapServer`) and the `rpcd` and `uhttpd` configuration, `uci-defaults/99-lrap-accounts`, which creates the `admin` account on first boot, and `uci-defaults/99-lrap-firewall`, which puts back OpenWrt's firewall policies (from the WAN side only SSH on IPv4, rate-limited, for the factory line; nothing forwarded without a forwarding of its own) on first boot and after every upgrade, and `uci-defaults/99-lrap-shadow`, which makes `/etc/shadow` readable by root only (also on the antenna modules) |
 | `backend/usr/share/rpcd/acl.d/` | The portal's rpcd access rules (4 files) |
 | `backend/subModule/unauthenticated.json` | An rpcd access file for the antenna submodules |
 | `mtk_sta_info.go` | Small Go program reading Wi-Fi client information from the MediaTek driver; installed as `/usr/bin/mtk_sta_info` |
@@ -95,6 +95,7 @@ The portal has no version tags: the firmware takes it from the current `main` br
 | `mtk_sta_info` (built above) | `/usr/bin/mtk_sta_info`, on the main module and on the antenna submodules | 755 |
 | `backend/etc/uci-defaults/99-lrap-accounts` | `/etc/uci-defaults/99-lrap-accounts` | 755 |
 | `backend/etc/uci-defaults/99-lrap-firewall` | `/etc/uci-defaults/99-lrap-firewall` | 755 |
+| `backend/etc/uci-defaults/99-lrap-shadow` | `/etc/uci-defaults/99-lrap-shadow`, on the main module and the antenna modules | 755 |
 | `backend/etc/config/lrapServer`, `rpcd`, `uhttpd` | `/etc/config/` | 644 |
 | `backend/usr/share/rpcd/acl.d/*.json` (4 files) | `/usr/share/rpcd/acl.d/` | 644 |
 

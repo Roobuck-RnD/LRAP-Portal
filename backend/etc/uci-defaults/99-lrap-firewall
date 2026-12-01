@@ -7,9 +7,13 @@
 # isolated VLANs.
 #
 # After this:
-#   - nothing from the WAN side (wan, wan6, wwan) reaches the router or passes
-#     through it, except what OpenWrt's own rules allow (DHCP, ping, ICMPv6)
-#     and the port forwards a customer sets in the portal;
+#   - from the WAN side (wan, wan6, wwan) the router takes SSH on IPv4 only,
+#     at most 20 new connections a minute, plus what OpenWrt's own rules allow
+#     (DHCP, ping, ICMPv6) and the port forwards a customer sets in the portal;
+#     nothing else reaches the router or passes through it. SSH stays open
+#     there because the factory line reaches every unit through its WAN port
+#     (lrap-anchor README, "The bench network"), for manufacturing and for
+#     reflashing or retesting units already made, many at a time;
 #   - nothing is forwarded without a forwarding of its own (lan to wan, and
 #     each customer VLAN's), so br-mgmt and isolated VLANs are reachable from
 #     nowhere else. The antenna modules still reach the router itself (DHCP,
@@ -18,7 +22,8 @@
 #
 # Run on the first boot of every image, because an upgrade that keeps
 # settings keeps the old /etc/config/firewall. Idempotent; changes only these
-# five options and leaves every rule, forward and customer zone as it is.
+# options and its own rule, and leaves every other rule, forward and customer
+# zone as it is.
 
 zone() {
 	for s in $(uci -q show firewall | sed -n 's/^firewall\.\([^.=]*\)=zone$/\1/p'); do
@@ -34,5 +39,18 @@ if wan=$(zone wan); then
 	uci set "firewall.$wan.input=REJECT"
 	uci set "firewall.$wan.forward=REJECT"
 fi
+
+# New connections only: fw3 accepts established ones before any zone rule.
+uci -q delete firewall.lrap_wan_ssh
+uci set firewall.lrap_wan_ssh=rule
+uci set firewall.lrap_wan_ssh.name='Allow-SSH-WAN'
+uci set firewall.lrap_wan_ssh.src='wan'
+uci set firewall.lrap_wan_ssh.family='ipv4'
+uci set firewall.lrap_wan_ssh.proto='tcp'
+uci set firewall.lrap_wan_ssh.dest_port='22'
+uci set firewall.lrap_wan_ssh.limit='20/minute'
+uci set firewall.lrap_wan_ssh.limit_burst='20'
+uci set firewall.lrap_wan_ssh.target='ACCEPT'
+
 uci commit firewall
 exit 0
