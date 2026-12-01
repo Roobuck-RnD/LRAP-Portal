@@ -22,7 +22,7 @@
 | `src/utils/http.ts` | 页面如何找到 API（`VITE_API_BASE`，或者当前主机的 9080 端口） |
 | `public/`、`index.html` | 静态文件，以及 Vite 构建的入口页面 |
 | `backend/` | `lrapServer`，Go 后端（模块名 `lrap`，只用标准库），以及它的测试 |
-| `backend/etc/` | 它的 procd 服务（`init.d/lrapServer`）、它的配置（`config/lrapServer`）、`rpcd` 和 `uhttpd` 的配置，以及首次启动时创建 `admin` 账号的 `uci-defaults/99-lrap-accounts` |
+| `backend/etc/` | 它的 procd 服务（`init.d/lrapServer`）、它的配置（`config/lrapServer`）、`rpcd` 和 `uhttpd` 的配置，首次启动时创建 `admin` 账号的 `uci-defaults/99-lrap-accounts`，以及在首次启动和每次升级后恢复 OpenWrt 原版防火墙策略（WAN 一侧一律不许进，没有专门转发规则的一律不转发）的 `uci-defaults/99-lrap-firewall` |
 | `backend/usr/share/rpcd/acl.d/` | 门户的 rpcd 访问规则（4 个文件） |
 | `backend/subModule/unauthenticated.json` | 给天线子模块用的 rpcd 访问规则文件 |
 | `mtk_sta_info.go` | 从 MediaTek 驱动读取 Wi-Fi 客户端信息的 Go 小程序；安装为 `/usr/bin/mtk_sta_info` |
@@ -94,6 +94,7 @@ go test . -count=1
 | `lrapServer`（按上文构建）、`backend/etc/init.d/lrapServer` | `/usr/sbin/lrapServer/lrapServer`、`/etc/init.d/lrapServer` | 755 |
 | `mtk_sta_info`（按上文构建） | `/usr/bin/mtk_sta_info`，主模块和天线子模块上都有 | 755 |
 | `backend/etc/uci-defaults/99-lrap-accounts` | `/etc/uci-defaults/99-lrap-accounts` | 755 |
+| `backend/etc/uci-defaults/99-lrap-firewall` | `/etc/uci-defaults/99-lrap-firewall` | 755 |
 | `backend/etc/config/lrapServer`、`rpcd`、`uhttpd` | `/etc/config/` | 644 |
 | `backend/usr/share/rpcd/acl.d/*.json`（4 个文件） | `/usr/share/rpcd/acl.d/` | 644 |
 

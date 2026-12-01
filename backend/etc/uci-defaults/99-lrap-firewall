@@ -1,0 +1,38 @@
+#!/bin/sh
+# The firewall an LRAP main module runs with: OpenWrt's own policies, which
+# the SDK the firmware is built from had opened on every side. There, the WAN
+# side accepted every connection to the router and through it, and anything
+# with no rule of its own was forwarded, so a client on the LAN could reach the
+# antenna modules' management network (br-mgmt, in no zone) and a customer's
+# isolated VLANs.
+#
+# After this:
+#   - nothing from the WAN side (wan, wan6, wwan) reaches the router or passes
+#     through it, except what OpenWrt's own rules allow (DHCP, ping, ICMPv6)
+#     and the port forwards a customer sets in the portal;
+#   - nothing is forwarded without a forwarding of its own (lan to wan, and
+#     each customer VLAN's), so br-mgmt and isolated VLANs are reachable from
+#     nowhere else. The antenna modules still reach the router itself (DHCP,
+#     firmware) under the default input policy, which stays ACCEPT for that.
+#     br-mgmt is deliberately in no zone: a zone would be listed to customers.
+#
+# Run on the first boot of every image, because an upgrade that keeps
+# settings keeps the old /etc/config/firewall. Idempotent; changes only these
+# five options and leaves every rule, forward and customer zone as it is.
+
+zone() {
+	for s in $(uci -q show firewall | sed -n 's/^firewall\.\([^.=]*\)=zone$/\1/p'); do
+		[ "$(uci -q get "firewall.$s.name")" = "$1" ] && { echo "$s"; return 0; }
+	done
+	return 1
+}
+
+uci set firewall.@defaults[0].input='ACCEPT'
+uci set firewall.@defaults[0].output='ACCEPT'
+uci set firewall.@defaults[0].forward='REJECT'
+if wan=$(zone wan); then
+	uci set "firewall.$wan.input=REJECT"
+	uci set "firewall.$wan.forward=REJECT"
+fi
+uci commit firewall
+exit 0
