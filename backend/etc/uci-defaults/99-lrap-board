@@ -1,0 +1,60 @@
+#!/bin/sh
+# What the SDK's /sbin/boot_times.sh did that is still wanted, on the main
+# module and the antenna modules alike; that script and its call in
+# /etc/rc.local are removed from the firmware. It ran last in the boot and
+# restarted the network, it set network interfaces by index (on an antenna
+# module @interface[2] is antenna_mgmt, and it moved it off VLAN 200), and on
+# the main module it never ran at all: the image shipped it without the
+# execute bit, so the main module kept the hostname Roobuck and its WAN LED
+# was never tied to the WAN port.
+#
+# Here, before the network and the LEDs start, so nothing is restarted:
+#   main module (it has lan4): hostname RoobuckAC, WAN LED on eth1;
+#   antenna module: hostname RoobuckAP, ra0 and rax0 on br-lan (the Wi-Fi
+#   driver adds them itself when it brings the Wi-Fi up; listing them keeps
+#   them on the bridge through a network restart).
+#
+# Run on the first boot of every image, an upgrade that keeps settings
+# included. Idempotent: a hostname someone chose, and a WAN LED already
+# configured, are left alone, and a port already on the bridge is not added
+# twice.
+
+. /lib/functions.sh
+
+set_hostname() {
+	case "$(uci -q get system.@system[0].hostname)" in
+	'' | Roobuck | ZWB | OpenWrt) uci set system.@system[0].hostname="$1" ;;
+	esac
+}
+
+brlan=""
+find_brlan() {
+	local name
+	config_get name "$1" name
+	[ "$name" = "br-lan" ] && brlan="$1"
+}
+
+if ifconfig -a 2>/dev/null | grep -q lan4; then
+	set_hostname RoobuckAC
+	if ! uci -q get system.wan_led >/dev/null; then
+		uci set system.wan_led=led
+		uci set system.wan_led.name='WAN'
+		uci set system.wan_led.sysfs='blue:wan'
+		uci set system.wan_led.trigger='netdev'
+		uci set system.wan_led.dev='eth1'
+		uci set system.wan_led.mode='link tx rx'
+	fi
+else
+	set_hostname RoobuckAP
+	config_load network
+	config_foreach find_brlan device
+	if [ -n "$brlan" ]; then
+		for p in ra0 rax0; do
+			uci -q del_list network.$brlan.ports="$p"
+			uci add_list network.$brlan.ports="$p"
+		done
+		uci commit network
+	fi
+fi
+uci commit system
+exit 0

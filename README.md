@@ -22,7 +22,7 @@ On the router:
 | `src/utils/http.ts` | Where the pages find the API (`VITE_API_BASE`, or port 9080 of the current host) |
 | `public/`, `index.html` | Static files and the page Vite builds from |
 | `backend/` | `lrapServer`, the Go backend (module `lrap`, standard library only), with its tests |
-| `backend/etc/` | Its procd service (`init.d/lrapServer`), its configuration (`config/lrapServer`) and the `rpcd` and `uhttpd` configuration, `uci-defaults/99-lrap-accounts`, which creates the `admin` account on first boot, and `uci-defaults/99-lrap-firewall`, which puts back OpenWrt's firewall policies (from the WAN side only SSH on IPv4, rate-limited, for the factory line; nothing forwarded without a forwarding of its own) on first boot and after every upgrade, and `uci-defaults/99-lrap-shadow`, which makes `/etc/shadow` readable by root only (also on the antenna modules) |
+| `backend/etc/` | Its procd service (`init.d/lrapServer`), its configuration (`config/lrapServer`) and the `rpcd` and `uhttpd` configuration, `uci-defaults/99-lrap-accounts`, which creates the `admin` account on first boot, and `uci-defaults/99-lrap-firewall`, which puts back OpenWrt's firewall policies (from the WAN side only SSH on IPv4, rate-limited, for the factory line; nothing forwarded without a forwarding of its own) on first boot and after every upgrade, and `uci-defaults/99-lrap-shadow`, which makes `/etc/shadow` readable by root only (also on the antenna modules), and `uci-defaults/99-lrap-board`, which does what the SDK's `/sbin/boot_times.sh` did that is still wanted, the firmware having dropped that script: the hostname, the main module's WAN LED, an antenna module's radios on br-lan |
 | `backend/usr/share/rpcd/acl.d/` | The portal's rpcd access rules (4 files) |
 | `backend/subModule/unauthenticated.json` | The antenna modules' anonymous rpcd rights, until the portal has set up its own login on the module (below) |
 | `backend/subModule/lrap-portal.json` | The same rights for the portal's login `lrap-portal` on an antenna module (since 2026-12-02) |
@@ -98,6 +98,7 @@ The portal has no version tags: the firmware takes it from the current `main` br
 | `backend/etc/uci-defaults/99-lrap-accounts` | `/etc/uci-defaults/99-lrap-accounts` | 755 |
 | `backend/etc/uci-defaults/99-lrap-firewall` | `/etc/uci-defaults/99-lrap-firewall` | 755 |
 | `backend/etc/uci-defaults/99-lrap-shadow` | `/etc/uci-defaults/99-lrap-shadow`, on the main module and the antenna modules | 755 |
+| `backend/etc/uci-defaults/99-lrap-board` | `/etc/uci-defaults/99-lrap-board`, on the main module and the antenna modules | 755 |
 | `backend/etc/config/lrapServer`, `rpcd`, `uhttpd` | `/etc/config/` | 644 |
 | `backend/usr/share/rpcd/acl.d/*.json` (4 files) | `/usr/share/rpcd/acl.d/` | 644 |
 | `backend/subModule/unauthenticated.json`, `lrap-portal.json` | `/usr/share/rpcd/acl.d/` on the antenna modules | 644 |
