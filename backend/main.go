@@ -221,8 +221,9 @@ func ubusCallJSONLocal(sid, object, method string, params map[string]any) (map[s
 	return parseUbusResp(resp.Body)
 }
 
-// Remote (http://<ip>/ubus)
-func ubusCallJSONAt(ip, sid, object, method string, params map[string]any) (map[string]any, error) {
+// Remote (http://<ip>/ubus), the session exactly as given. Callers use
+// ubusCallJSONAt (module_auth.go), which signs in to antenna modules.
+func ubusCallJSONAtRaw(ip, sid, object, method string, params map[string]any) (map[string]any, error) {
 	if params == nil {
 		params = map[string]any{}
 	}

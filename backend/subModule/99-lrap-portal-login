@@ -1,0 +1,24 @@
+#!/bin/sh
+# Antenna module: once the main module's portal has set up its own login here
+# (rpcd login lrap_portal, rights in /usr/share/rpcd/acl.d/lrap-portal.json),
+# nobody may use this module's rpcd without signing in, save to sign in.
+#
+# The firmware ships unauthenticated.json with the portal's rights, because a
+# module that has never met a portal (new, or after a factory reset) must let
+# the portal set its login up (backend/module_auth.go). The portal closes it as
+# soon as it has; an upgrade that keeps settings keeps the login but brings the
+# firmware's unauthenticated.json back, so this closes it again on the first
+# boot of every image. The JSON below must stay the same as
+# moduleClosedAnonACL in backend/module_auth.go (a test checks).
+
+uci -q get rpcd.lrap_portal >/dev/null || exit 0
+cat > /usr/share/rpcd/acl.d/unauthenticated.json <<'LRAP_ACL'
+{
+  "unauthenticated": {
+    "description": "Signing in only",
+    "read": { "ubus": { "session": ["access", "login"] } },
+    "write": { "ubus": { "session": ["login"] } }
+  }
+}
+LRAP_ACL
+exit 0

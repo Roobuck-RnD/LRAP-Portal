@@ -24,7 +24,9 @@ On the router:
 | `backend/` | `lrapServer`, the Go backend (module `lrap`, standard library only), with its tests |
 | `backend/etc/` | Its procd service (`init.d/lrapServer`), its configuration (`config/lrapServer`) and the `rpcd` and `uhttpd` configuration, `uci-defaults/99-lrap-accounts`, which creates the `admin` account on first boot, and `uci-defaults/99-lrap-firewall`, which puts back OpenWrt's firewall policies (from the WAN side only SSH on IPv4, rate-limited, for the factory line; nothing forwarded without a forwarding of its own) on first boot and after every upgrade, and `uci-defaults/99-lrap-shadow`, which makes `/etc/shadow` readable by root only (also on the antenna modules) |
 | `backend/usr/share/rpcd/acl.d/` | The portal's rpcd access rules (4 files) |
-| `backend/subModule/unauthenticated.json` | An rpcd access file for the antenna submodules |
+| `backend/subModule/unauthenticated.json` | The antenna modules' anonymous rpcd rights, until the portal has set up its own login on the module (below) |
+| `backend/subModule/lrap-portal.json` | The same rights for the portal's login `lrap-portal` on an antenna module (since 2026-12-02) |
+| `backend/subModule/99-lrap-portal-login` | Antenna module first-boot script: once the portal's login is set up, the anonymous session may only sign in |
 | `mtk_sta_info.go` | Small Go program reading Wi-Fi client information from the MediaTek driver; installed as `/usr/bin/mtk_sta_info` |
 | `mtk_mactable_probe.go` | A probe of the MediaTek driver's station table (`iwpriv ra0 get_mac_table`) |
 | `mt7981.dbdc.b0.dat`, `mt7981.dbdc.b1.dat` | MediaTek MT7981 Wi-Fi driver profiles |
@@ -98,6 +100,10 @@ The portal has no version tags: the firmware takes it from the current `main` br
 | `backend/etc/uci-defaults/99-lrap-shadow` | `/etc/uci-defaults/99-lrap-shadow`, on the main module and the antenna modules | 755 |
 | `backend/etc/config/lrapServer`, `rpcd`, `uhttpd` | `/etc/config/` | 644 |
 | `backend/usr/share/rpcd/acl.d/*.json` (4 files) | `/usr/share/rpcd/acl.d/` | 644 |
+| `backend/subModule/unauthenticated.json`, `lrap-portal.json` | `/usr/share/rpcd/acl.d/` on the antenna modules | 644 |
+| `backend/subModule/99-lrap-portal-login` | `/etc/uci-defaults/99-lrap-portal-login` on the antenna modules | 755 |
+
+**How the portal reaches the antenna modules** (since 2026-12-02). Through each module's rpcd, signed in as `lrap-portal` (`backend/module_auth.go`). The password is the unit's own, made by the portal on first need and kept in `/etc/lrap-keel/portal/module-key` (root only; `/etc/lrap-keel` survives upgrades and factory resets). A module that has never met a portal (new, or after its own factory reset) still takes anonymous calls, so the portal sets the login up on first contact and closes them: from then on its anonymous session may only sign in, and nothing on the main module but the portal (root) can act on a module. Before this every account on the main module could, the customer's unprivileged remote SSH included. Callers keep passing `AnonSID` to `ubusCallJSONAt`; for an address on the management network it becomes the module's session. A unit's portal key and its modules' logins go together: a module set up by another unit refuses this one until that module is factory reset.
 
 Firmware releases then reach customers only through the platform's release bucket and the rollouts customers start (lrap-ops `Publish-Firmware.ps1`; [`docs/en/CLOUD.md`](https://github.com/Roobuck-RnD/lrap-ops/blob/main/docs/en/CLOUD.md), "Firmware releases (S3)").
 

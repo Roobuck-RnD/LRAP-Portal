@@ -24,7 +24,9 @@
 | `backend/` | `lrapServer`，Go 后端（模块名 `lrap`，只用标准库），以及它的测试 |
 | `backend/etc/` | 它的 procd 服务（`init.d/lrapServer`）、它的配置（`config/lrapServer`）、`rpcd` 和 `uhttpd` 的配置，首次启动时创建 `admin` 账号的 `uci-defaults/99-lrap-accounts`，在首次启动和每次升级后恢复 OpenWrt 原版防火墙策略（WAN 一侧只为产线限速放行 IPv4 的 SSH，没有专门转发规则的一律不转发）的 `uci-defaults/99-lrap-firewall`，以及让 `/etc/shadow` 只有 root 能读的 `uci-defaults/99-lrap-shadow`（天线模块也要带） |
 | `backend/usr/share/rpcd/acl.d/` | 门户的 rpcd 访问规则（4 个文件） |
-| `backend/subModule/unauthenticated.json` | 给天线子模块用的 rpcd 访问规则文件 |
+| `backend/subModule/unauthenticated.json` | 天线子模块的匿名 rpcd 权限，只在 portal 还没在该模块上设置自己的登录账号时有效（见下文） |
+| `backend/subModule/lrap-portal.json` | 同样的权限，授给 portal 在天线子模块上的登录账号 `lrap-portal`（2026-12-02 起） |
+| `backend/subModule/99-lrap-portal-login` | 天线子模块的首次开机脚本：portal 的登录账号设置好以后，匿名会话只能用来登录 |
 | `mtk_sta_info.go` | 从 MediaTek 驱动读取 Wi-Fi 客户端信息的 Go 小程序；安装为 `/usr/bin/mtk_sta_info` |
 | `mtk_mactable_probe.go` | 探测 MediaTek 驱动的终端表（`iwpriv ra0 get_mac_table`） |
 | `mt7981.dbdc.b0.dat`、`mt7981.dbdc.b1.dat` | MediaTek MT7981 Wi-Fi 驱动的配置文件 |
@@ -98,6 +100,10 @@ go test . -count=1
 | `backend/etc/uci-defaults/99-lrap-shadow` | `/etc/uci-defaults/99-lrap-shadow`，主模块和天线模块都要放 | 755 |
 | `backend/etc/config/lrapServer`、`rpcd`、`uhttpd` | `/etc/config/` | 644 |
 | `backend/usr/share/rpcd/acl.d/*.json`（4 个文件） | `/usr/share/rpcd/acl.d/` | 644 |
+| `backend/subModule/unauthenticated.json`、`lrap-portal.json` | 天线子模块上的 `/usr/share/rpcd/acl.d/` | 644 |
+| `backend/subModule/99-lrap-portal-login` | 天线子模块上的 `/etc/uci-defaults/99-lrap-portal-login` | 755 |
+
+**portal 如何访问天线子模块**（2026-12-02 起）。通过每个子模块的 rpcd，以 `lrap-portal` 身份登录（`backend/module_auth.go`）。密码是这台设备独有的，由 portal 在第一次需要时生成，存放在 `/etc/lrap-keel/portal/module-key`（只有 root 能读；`/etc/lrap-keel` 在升级和恢复出厂时都会保留）。从没接触过 portal 的子模块（新的，或者自己恢复出厂后）仍然接受匿名调用，所以 portal 在第一次连接时为它设置好登录账号，并关闭匿名访问：此后它的匿名会话只能用来登录，主模块上除了 portal（root）以外，谁都不能操作子模块。在此之前，主模块上的任何账号都可以，包括客户的低权限远程 SSH。调用方仍然把 `AnonSID` 传给 `ubusCallJSONAt`；如果地址在管理网段内，它会被换成该子模块的会话。一台设备的 portal 密钥和它的子模块登录账号是配套的：被另一台设备设置过的子模块会拒绝这台设备，直到该子模块恢复出厂。
 
 之后，固件版本只通过云平台的发布存储桶、由客户自己发起的分批升级（rollout）到达客户手中（lrap-ops 的 `Publish-Firmware.ps1`；[`docs/zh-CN/CLOUD.md`](https://github.com/Roobuck-RnD/lrap-ops/blob/main/docs/zh-CN/CLOUD.md) 中的“固件版本（S3）”）。
 
