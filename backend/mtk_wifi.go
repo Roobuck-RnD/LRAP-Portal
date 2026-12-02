@@ -995,9 +995,17 @@ func buildMtkDatUpdates(ssid string, pass string, channel string, width string, 
 		percentageEnable = "1"
 	}
 
+	// Every network the portal saves has a password (at least 8 characters),
+	// so it is always WPA2/WPA3 with AES, said here rather than left to the
+	// profile: one still the firmware's own is open, and a password in it does
+	// nothing. These are the values the firmware's first boot sets
+	// (boot_times.sh); WPA3 needs PMF capable.
 	return map[string]string{
 		"SSID1":             ssid,
 		"WPAPSK1":           pass,
+		"AuthMode":          "WPA2PSKWPA3PSK",
+		"EncrypType":        "AES",
+		"PMFMFPC":           "1",
 		"Channel":           channel,
 		"AutoChannelSelect": autoChannelSelect,
 		"HT_BW":             htBW,

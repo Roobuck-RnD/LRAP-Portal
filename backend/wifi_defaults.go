@@ -13,7 +13,11 @@ import (
 // Factory WiFi: a chassis out of the box, or out of a factory reset, offers
 // one network on the main module and every antenna module alike --
 // "Roobuck-" and the last six hex digits of the main module's ra0 MAC (the
-// same digits as its serial number), "_5G" added on 5 GHz, password 12345678.
+// same digits as its serial number), "_5G" added on 5 GHz, with the unit's own
+// initial password. The factory sets that at manufacturing in
+// factoryWiFiUnitPasswordFile (under /etc/lrap-keel, kept through resets) and
+// sends it to the customer with the claim code; a unit made before has none and
+// keeps the old shared 12345678.
 //
 // It is applied once, by the portal, when the WiFi is still the firmware's own
 // and nothing says it was ever set. A marker in /etc/wireless records that it
@@ -33,9 +37,10 @@ const (
 )
 
 var (
-	factoryWiFiMarker   = "/etc/wireless/lrap-wifi-defaults.json"
-	factoryWiFiROM      = "/rom"
-	factoryWiFiProfiles = []struct {
+	factoryWiFiUnitPasswordFile = "/etc/lrap-keel/initial/wifi-password"
+	factoryWiFiMarker           = "/etc/wireless/lrap-wifi-defaults.json"
+	factoryWiFiROM              = "/rom"
+	factoryWiFiProfiles         = []struct {
 		Path string
 		Band mtkBand
 	}{{Mtk24GPath, mtkBand24G}, {Mtk5GPath, mtkBand5G}}
@@ -68,12 +73,65 @@ var (
 )
 
 type factoryWiFiRecord struct {
-	Result     string   `json:"result"` // "applied" or "kept"
-	SSID24     string   `json:"ssid_2g,omitempty"`
-	SSID5      string   `json:"ssid_5g,omitempty"`
-	Modules    []string `json:"modules,omitempty"`
-	Reason     string   `json:"reason,omitempty"`
-	RecordedAt string   `json:"recorded_at"`
+	Result  string   `json:"result"` // "applied" or "kept"
+	SSID24  string   `json:"ssid_2g,omitempty"`
+	SSID5   string   `json:"ssid_5g,omitempty"`
+	Modules []string `json:"modules,omitempty"`
+	Reason  string   `json:"reason,omitempty"`
+	// Applied with the unit's own initial password, not the shared one.
+	UnitPassword bool   `json:"unit_password,omitempty"`
+	RecordedAt   string `json:"recorded_at"`
+}
+
+// factoryWiFiPasswordForUnit is the password the factory WiFi gets: the
+// unit's own if the factory set one, else the shared default.
+func factoryWiFiPasswordForUnit() (string, bool) {
+	raw, err := os.ReadFile(factoryWiFiUnitPasswordFile)
+	if err != nil {
+		return factoryWiFiPassword, false
+	}
+	p := strings.TrimSpace(string(raw))
+	if len(p) < 8 || len(p) > 63 {
+		return factoryWiFiPassword, false
+	}
+	for _, r := range p {
+		if r < 0x21 || r > 0x7e {
+			return factoryWiFiPassword, false
+		}
+	}
+	return p, true
+}
+
+// factoryWiFiPasswordUpgradePending: the factory WiFi went on with the
+// shared password -- the portal got there before the factory set the unit's
+// own, which happens on the line -- and nobody has changed it since: the same
+// names, still 12345678. Then the unit's own password replaces it, keeping the
+// names. Checked at every start, so a unit switched off too soon gets it at
+// its next.
+func factoryWiFiPasswordUpgradePending() (bool, string, string) {
+	if _, own := factoryWiFiPasswordForUnit(); !own {
+		return false, "", ""
+	}
+	raw, err := os.ReadFile(factoryWiFiMarker)
+	if err != nil {
+		return false, "", ""
+	}
+	var r factoryWiFiRecord
+	if json.Unmarshal(raw, &r) != nil || r.Result != "applied" || r.UnitPassword || r.SSID24 == "" || r.SSID5 == "" {
+		return false, "", ""
+	}
+	want := map[mtkBand]string{mtkBand24G: r.SSID24, mtkBand5G: r.SSID5}
+	for _, p := range factoryWiFiProfiles {
+		live, err := os.ReadFile(p.Path)
+		if err != nil {
+			return false, "", ""
+		}
+		cfg := parseMtkDatContent(string(live), p.Band)
+		if cfg.SSID != want[p.Band] || cfg.Pass != factoryWiFiPassword {
+			return false, "", ""
+		}
+	}
+	return true, r.SSID24, r.SSID5
 }
 
 // factoryWiFiNames is the factory SSID pair for a ra0 MAC.
@@ -146,22 +204,27 @@ func moduleKey(mods []MtkWifiModuleRadio) string {
 // applyFactoryWiFiDefaults runs once at startup, in the background.
 func applyFactoryWiFiDefaults() {
 	pending, why := factoryWiFiPending()
+	upgrade, ssid24, ssid5 := false, "", ""
 	if !pending {
-		if why == factoryWiFiAlreadySet {
-			recordFactoryWiFi(factoryWiFiRecord{Result: "kept", Reason: why})
+		if upgrade, ssid24, ssid5 = factoryWiFiPasswordUpgradePending(); !upgrade {
+			if why == factoryWiFiAlreadySet {
+				recordFactoryWiFi(factoryWiFiRecord{Result: "kept", Reason: why})
+			}
+			return
 		}
-		return
 	}
-	mac, err := factoryWiFiMAC()
-	if err != nil {
-		log.Printf("[WiFi defaults] no ra0 address, not applied: %v", err)
-		return
+	if !upgrade {
+		mac, err := factoryWiFiMAC()
+		if err != nil {
+			log.Printf("[WiFi defaults] no ra0 address, not applied: %v", err)
+			return
+		}
+		if ssid24, ssid5, err = factoryWiFiNames(mac); err != nil {
+			log.Printf("[WiFi defaults] not applied: %v", err)
+			return
+		}
 	}
-	ssid24, ssid5, err := factoryWiFiNames(mac)
-	if err != nil {
-		log.Printf("[WiFi defaults] not applied: %v", err)
-		return
-	}
+	password, own := factoryWiFiPasswordForUnit()
 
 	start := factoryWiFiNow()
 	var info MtkWifiInfo
@@ -191,14 +254,18 @@ func applyFactoryWiFiDefaults() {
 		return
 	}
 	// Someone may have saved their own WiFi while this waited.
-	if pending, _ := factoryWiFiPending(); !pending {
+	if upgrade {
+		if still, _, _ := factoryWiFiPasswordUpgradePending(); !still {
+			return
+		}
+	} else if pending, _ := factoryWiFiPending(); !pending {
 		recordFactoryWiFi(factoryWiFiRecord{Result: "kept", Reason: "WiFi set while waiting"})
 		return
 	}
 
 	req := info
-	req.SSID24, req.Pass24 = ssid24, factoryWiFiPassword
-	req.SSID5, req.Pass5 = ssid5, factoryWiFiPassword
+	req.SSID24, req.Pass24 = ssid24, password
+	req.SSID5, req.Pass5 = ssid5, password
 	req.Modules = mods
 	if err := factoryWiFiSave(req); err != nil {
 		// No marker: the next start tries again.
@@ -209,6 +276,6 @@ func applyFactoryWiFiDefaults() {
 	for _, m := range mods {
 		names = append(names, nonEmpty(m.Name, m.ModuleID))
 	}
-	recordFactoryWiFi(factoryWiFiRecord{Result: "applied", SSID24: ssid24, SSID5: ssid5, Modules: names})
-	log.Printf("[WiFi defaults] %s / %s on %d module(s)", ssid24, ssid5, len(mods))
+	recordFactoryWiFi(factoryWiFiRecord{Result: "applied", SSID24: ssid24, SSID5: ssid5, Modules: names, UnitPassword: own})
+	log.Printf("[WiFi defaults] %s / %s on %d module(s), the unit's own password: %v", ssid24, ssid5, len(mods), own)
 }

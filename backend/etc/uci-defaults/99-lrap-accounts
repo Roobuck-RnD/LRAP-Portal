@@ -5,14 +5,23 @@
 #
 # Created on the first boot of every image, because sysupgrade keeps the old
 # /etc/passwd, /etc/group and /etc/shadow, so an account an image adds would
-# otherwise never appear on a unit that is upgraded. It starts with the
-# password admin, the same on every unit; the customer can change it in the
+# otherwise never appear on a unit that is upgraded. It starts with the unit's
+# own initial password, which the factory sets at manufacturing and keeps in
+# /etc/lrap-keel/initial/admin-shadow (as its hash; /etc/lrap-keel survives a
+# factory reset), so a reset brings that back; a unit made before has none and
+# starts with admin, the same on every unit. The customer can change it in the
 # portal. An account that already exists keeps the password it has.
 
 grep -q '^admin:' /etc/group || echo 'admin:x:1000:' >> /etc/group
 grep -q '^admin:' /etc/passwd || echo 'admin:x:1000:1000:LRAP customer:/home/admin:/bin/ash' >> /etc/passwd
-# The password is admin.
-grep -q '^admin:' /etc/shadow || echo 'admin:$1$0mN4mrJX$butHhBqTGCeQ5DqkkRw5p1:20000:0:99999:7:::' >> /etc/shadow
+# The password is admin, unless the factory set the unit's own.
+hash='$1$0mN4mrJX$butHhBqTGCeQ5DqkkRw5p1'
+own=$(cat /etc/lrap-keel/initial/admin-shadow 2>/dev/null)
+case "$own" in
+	'$'*:*|*' '*) ;;
+	'$'?*) hash=$own ;;
+esac
+grep -q '^admin:' /etc/shadow || echo "admin:$hash:20000:0:99999:7:::" >> /etc/shadow
 mkdir -p /home/admin
 chown admin:admin /home/admin
 chmod 700 /home/admin

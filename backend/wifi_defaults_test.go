@@ -42,9 +42,11 @@ func factoryUnit(t *testing.T, live24, live5 string) {
 	write("etc/wireless/mediatek/b1.dat", "SSID1="+live5+"\nWPAPSK1=12345678\n")
 
 	oldProfiles, oldROM, oldMarker := factoryWiFiProfiles, factoryWiFiROM, factoryWiFiMarker
+	oldUnitPassword := factoryWiFiUnitPasswordFile
 	oldMAC, oldRead, oldSave, oldSleep, oldNow := factoryWiFiMAC, factoryWiFiRead, factoryWiFiSave, factoryWiFiSleep, factoryWiFiNow
 	t.Cleanup(func() {
 		factoryWiFiProfiles, factoryWiFiROM, factoryWiFiMarker = oldProfiles, oldROM, oldMarker
+		factoryWiFiUnitPasswordFile = oldUnitPassword
 		factoryWiFiMAC, factoryWiFiRead, factoryWiFiSave, factoryWiFiSleep, factoryWiFiNow = oldMAC, oldRead, oldSave, oldSleep, oldNow
 	})
 	// A copy: the package's own list must come back untouched.
@@ -52,6 +54,7 @@ func factoryUnit(t *testing.T, live24, live5 string) {
 	factoryWiFiProfiles[0].Path, factoryWiFiProfiles[1].Path = "etc/wireless/mediatek/b0.dat", "etc/wireless/mediatek/b1.dat"
 	factoryWiFiROM = "rom"
 	factoryWiFiMarker = "etc/wireless/lrap-wifi-defaults.json"
+	factoryWiFiUnitPasswordFile = "etc/lrap-keel/initial/wifi-password"
 	factoryWiFiMAC = func() (string, error) { return "f0:a8:82:fb:00:a4", nil }
 
 	// A clock that moves only when the code sleeps.
