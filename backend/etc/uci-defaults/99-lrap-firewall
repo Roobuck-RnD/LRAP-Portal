@@ -22,8 +22,8 @@
 #
 # Run on the first boot of every image, because an upgrade that keeps
 # settings keeps the old /etc/config/firewall. Idempotent; changes only these
-# options and its own rule, and leaves every other rule, forward and customer
-# zone as it is.
+# options, its own rule and UPnP's leftover include, and leaves every other
+# rule, forward and customer zone as it is.
 
 zone() {
 	for s in $(uci -q show firewall | sed -n 's/^firewall\.\([^.=]*\)=zone$/\1/p'); do
@@ -51,6 +51,10 @@ uci set firewall.lrap_wan_ssh.dest_port='22'
 uci set firewall.lrap_wan_ssh.limit='20/minute'
 uci set firewall.lrap_wan_ssh.limit_burst='20'
 uci set firewall.lrap_wan_ssh.target='ACCEPT'
+
+# UPnP is not in the firmware any more, but an upgrade keeps the include
+# that ran its script on every firewall reload.
+[ -e /usr/share/miniupnpd/firewall.include ] || uci -q delete firewall.miniupnpd
 
 uci commit firewall
 exit 0
