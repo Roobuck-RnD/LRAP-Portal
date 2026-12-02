@@ -367,7 +367,7 @@ func TestPluggedInPortsAreReportedInOrder(t *testing.T) {
 // one adoption attempt does not span that. Measured on the Root: adoption gave
 // up after 45 seconds and the module took its address 33 seconds later.
 func TestAPortIsRetriedWhileItStillHasBudget(t *testing.T) {
-	budget := map[int]int{2: antennaAdoptionRetries}
+	budget := map[int]antennaAdoptionBudget{2: newAntennaAdoptionBudget()}
 	carrier := map[int]bool{2: true}
 	orphans := []int{2}
 
@@ -386,38 +386,59 @@ func TestAPortIsRetriedWhileItStillHasBudget(t *testing.T) {
 // alone, so a port that keeps failing must stop being retried or a socket with a
 // non-Antenna device on it loses its network once a minute, for ever.
 func TestAPortThatKeepsFailingIsEventuallyLeftAlone(t *testing.T) {
-	budget := map[int]int{3: 1}
+	budget := map[int]antennaAdoptionBudget{3: {tries: 1, watch: antennaAdoptionWatchPasses}}
 	carrier := map[int]bool{3: true}
 	orphans := []int{3}
 
 	antennaAdoptionPortsToTry(budget, carrier, orphans)
-	if budget[3] != 0 {
-		t.Fatalf("expected the last attempt to be spent, got %d left", budget[3])
+	if budget[3].tries != 0 {
+		t.Fatalf("expected the last attempt to be spent, got %d left", budget[3].tries)
 	}
 	if got := antennaAdoptionPortsToTry(budget, carrier, orphans); len(got) != 0 {
 		t.Fatalf("a port with no budget was tried again: %v", got)
 	}
 }
 
-// Once the module answers, the port stops being an orphan and the rest of the
-// budget is dropped -- whether adoption is what got it there or it simply
-// finished booting and took an address on its own.
-func TestAPortIsForgottenOnceItStopsBeingAnOrphan(t *testing.T) {
-	budget := map[int]int{2: antennaAdoptionRetries}
+// While its module looks present an armed port is watched, not tried, and its
+// tries are kept: a module back from its own factory reset answers at first and
+// can fall off the management network minutes later. Once the watch runs out
+// the port is forgotten, so a socket that holds a working module costs nothing.
+func TestAPortIsWatchedWhileItsModuleLooksPresent(t *testing.T) {
+	budget := map[int]antennaAdoptionBudget{2: newAntennaAdoptionBudget()}
 	carrier := map[int]bool{2: true}
 
-	if got := antennaAdoptionPortsToTry(budget, carrier, nil); len(got) != 0 {
-		t.Fatalf("a port that is no longer an orphan was tried: %v", got)
+	for pass := 1; pass < antennaAdoptionWatchPasses; pass++ {
+		if got := antennaAdoptionPortsToTry(budget, carrier, nil); len(got) != 0 {
+			t.Fatalf("pass %d: a port whose module looks present was tried: %v", pass, got)
+		}
+		if budget[2].tries != antennaAdoptionRetries {
+			t.Fatalf("pass %d: tries spent while the module looked present", pass)
+		}
+	}
+	// It falls off within the watch: now it is tried.
+	if got := antennaAdoptionPortsToTry(budget, carrier, []int{2}); len(got) != 1 {
+		t.Fatalf("an orphan inside the watch was not tried: %v", got)
+	}
+}
+
+func TestAWatchedPortIsForgottenWhenTheWatchRunsOut(t *testing.T) {
+	budget := map[int]antennaAdoptionBudget{2: newAntennaAdoptionBudget()}
+	carrier := map[int]bool{2: true}
+	for pass := 1; pass <= antennaAdoptionWatchPasses; pass++ {
+		antennaAdoptionPortsToTry(budget, carrier, nil)
 	}
 	if _, held := budget[2]; held {
-		t.Fatal("the budget for a port that answered was kept")
+		t.Fatal("the port was still watched after the watch ran out")
+	}
+	if got := antennaAdoptionPortsToTry(budget, carrier, []int{2}); len(got) != 0 {
+		t.Fatalf("a forgotten port was tried: %v", got)
 	}
 }
 
 // Unplugging drops the port entirely, so a later replug starts from a full
 // budget rather than the remains of the last attempt.
 func TestAPortIsForgottenWhenItLosesCarrier(t *testing.T) {
-	budget := map[int]int{4: antennaAdoptionRetries}
+	budget := map[int]antennaAdoptionBudget{4: newAntennaAdoptionBudget()}
 	carrier := map[int]bool{4: false}
 
 	if got := antennaAdoptionPortsToTry(budget, carrier, []int{4}); len(got) != 0 {
@@ -430,7 +451,7 @@ func TestAPortIsForgottenWhenItLosesCarrier(t *testing.T) {
 
 // A port nothing armed is never touched, however orphaned it looks.
 func TestAnUnarmedPortIsNeverTried(t *testing.T) {
-	budget := map[int]int{}
+	budget := map[int]antennaAdoptionBudget{}
 	carrier := map[int]bool{1: true, 2: true}
 	if got := antennaAdoptionPortsToTry(budget, carrier, []int{1, 2}); len(got) != 0 {
 		t.Fatalf("expected nothing to be tried, got %v", got)
@@ -439,7 +460,7 @@ func TestAnUnarmedPortIsNeverTried(t *testing.T) {
 
 // Reported in port order, so the log and the work read the same way twice.
 func TestPortsToTryAreReportedInOrder(t *testing.T) {
-	budget := map[int]int{1: 2, 3: 2, 4: 2}
+	budget := map[int]antennaAdoptionBudget{1: {2, 10}, 3: {2, 10}, 4: {2, 10}}
 	carrier := map[int]bool{1: true, 3: true, 4: true}
 	got := antennaAdoptionPortsToTry(budget, carrier, []int{4, 1, 3})
 	want := []int{1, 3, 4}

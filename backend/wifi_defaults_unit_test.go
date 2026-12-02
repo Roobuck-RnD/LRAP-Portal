@@ -87,3 +87,29 @@ func TestFactoryWiFiIgnoresABadUnitPassword(t *testing.T) {
 		}
 	}
 }
+
+// The firmware's first boot names the radios after the unit before the portal
+// starts; that is still the factory WiFi, not someone's.
+func TestFactoryWiFiAppliedAfterTheFirstBootNamedTheRadios(t *testing.T) {
+	factoryUnit(t, "RoobuckAC2.4_FB00A4", "RoobuckAC5.8_FB00A4")
+	unitPassword(t, "Kx7mPq2vR9tz")
+	factoryWiFiRead = func() (MtkWifiInfo, error) { return chassis(), nil }
+	var saved *MtkWifiInfo
+	factoryWiFiSave = func(req MtkWifiInfo) error { saved = &req; return nil }
+
+	applyFactoryWiFiDefaults()
+
+	if saved == nil || saved.SSID24 != "Roobuck-FB00A4" || saved.SSID5 != "Roobuck-FB00A4_5G" || saved.Pass24 != "Kx7mPq2vR9tz" {
+		t.Fatalf("saved %+v", saved)
+	}
+}
+
+// Another unit's first-boot names are someone's WiFi here.
+func TestFactoryWiFiKeepsAnotherUnitsFirstBootNames(t *testing.T) {
+	factoryUnit(t, "RoobuckAC2.4_123456", "RoobuckAC5.8_123456")
+	factoryWiFiSave = func(MtkWifiInfo) error { t.Fatal("overwrote the WiFi"); return nil }
+	applyFactoryWiFiDefaults()
+	if r := recorded(t); r.Result != "kept" {
+		t.Errorf("recorded %+v", r)
+	}
+}

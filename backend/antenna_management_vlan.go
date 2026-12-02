@@ -351,29 +351,53 @@ func antennaPortsJustPluggedIn(previous map[int]bool, current map[int]bool) []in
 // a socket holding no Antenna from being lent out once a minute for ever.
 var antennaAdoptionRetries = 3
 
+// How many passes an armed port is watched for. A port is armed when it comes
+// up, and the module behind it may look present at first and fall off the
+// management network a few minutes later: a module back from its own factory
+// reset answered on its management address, then rebuilt its network and lost
+// it, while its ARP entry and lease still said it was there. So an armed port is
+// kept, untouched, while its module looks present, and its tries are spent only
+// once it is an orphan -- for this many passes, after which it is left alone as
+// before.
+var antennaAdoptionWatchPasses = 10
+
+// antennaAdoptionBudget is what an armed port has left.
+type antennaAdoptionBudget struct {
+	tries int // adoption attempts, spent only while the port is an orphan
+	watch int // passes left before an armed port is forgotten
+}
+
+func newAntennaAdoptionBudget() antennaAdoptionBudget {
+	return antennaAdoptionBudget{tries: antennaAdoptionRetries, watch: antennaAdoptionWatchPasses}
+}
+
 // antennaAdoptionPortsToTry decides which ports this pass should attempt and
 // spends their budget.
 //
-// A port is forgotten as soon as it stops being worth trying: it lost carrier,
-// or it is no longer an orphan because the module behind it answered, whether
-// adoption is what got it there or it simply finished booting on its own. Only
-// a port that is still an orphan and still has budget is returned.
-func antennaAdoptionPortsToTry(budget map[int]int, carrier map[int]bool, orphans []int) []int {
+// A port is forgotten when it stops being worth trying: it lost carrier, its
+// tries are spent, or its watch ran out. While its module looks present it is
+// kept but not tried. Only a port that is an orphan and still has tries is
+// returned.
+func antennaAdoptionPortsToTry(budget map[int]antennaAdoptionBudget, carrier map[int]bool, orphans []int) []int {
 	isOrphan := make(map[int]bool, len(orphans))
 	for _, port := range orphans {
 		isOrphan[port] = true
 	}
-	for port := range budget {
-		if !carrier[port] || !isOrphan[port] {
-			delete(budget, port)
-		}
-	}
 	ports := make([]int, 0, len(orphans))
-	for _, port := range orphans {
-		if budget[port] > 0 {
-			budget[port]--
+	for port, b := range budget {
+		b.watch--
+		switch {
+		case !carrier[port] || b.tries <= 0:
+			delete(budget, port)
+			continue
+		case isOrphan[port]:
+			b.tries--
 			ports = append(ports, port)
+		case b.watch <= 0:
+			delete(budget, port)
+			continue
 		}
+		budget[port] = b
 	}
 	sort.Ints(ports)
 	return ports
@@ -404,20 +428,20 @@ func antennaAdoptionPortsToTry(budget map[int]int, carrier map[int]bool, orphans
 func startAntennaAdoptionScan() {
 	go func() {
 		var previous map[int]bool
-		budget := map[int]int{}
+		budget := map[int]antennaAdoptionBudget{}
 		for {
 			time.Sleep(antennaAdoptionScanInterval)
 			current := managedAntennaCarrierByPort()
 			if previous == nil {
 				for port, up := range current {
 					if up {
-						budget[port] = antennaAdoptionRetries
+						budget[port] = newAntennaAdoptionBudget()
 					}
 				}
 			} else {
 				for _, port := range antennaPortsJustPluggedIn(previous, current) {
 					log.Printf("Antenna management: something was plugged into lan%d; looking for an Antenna to adopt", port)
-					budget[port] = antennaAdoptionRetries
+					budget[port] = newAntennaAdoptionBudget()
 				}
 			}
 			previous = current
@@ -429,7 +453,7 @@ func startAntennaAdoptionScan() {
 						log.Printf("Antenna management: adopted %d Antenna(s) onto the management VLAN", adopted)
 					}
 					for _, port := range ports {
-						if budget[port] == 0 {
+						if budget[port].tries == 0 {
 							log.Printf("Antenna management: nothing on lan%d answered as an Antenna; leaving it until something is plugged in there again", port)
 						}
 					}

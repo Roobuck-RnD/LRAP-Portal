@@ -145,9 +145,11 @@ func factoryWiFiNames(mac string) (string, string, error) {
 }
 
 // factoryWiFiPending says whether the factory WiFi is still to be applied: no
-// marker, and both main-module profiles name the same network as the
-// firmware's own copies in /rom. Anything it cannot read counts as "not
-// pending", so a doubt never overwrites someone's WiFi.
+// marker, and both main-module profiles still name the network the firmware
+// gave them -- its own copies in /rom, or the per-unit names its first-boot
+// script sets before the network starts (factoryWiFiFirstBootSSIDs). Anything
+// it cannot read counts as "not pending", so a doubt never overwrites
+// someone's WiFi.
 func factoryWiFiPending() (bool, string) {
 	if _, err := os.Stat(factoryWiFiMarker); err == nil {
 		return false, "already recorded"
@@ -161,11 +163,34 @@ func factoryWiFiPending() (bool, string) {
 		if err != nil {
 			return false, "no firmware copy of " + p.Path
 		}
-		if parseMtkDatContent(string(live), p.Band).SSID != parseMtkDatContent(string(rom), p.Band).SSID {
+		ssid := parseMtkDatContent(string(live), p.Band).SSID
+		if ssid != parseMtkDatContent(string(rom), p.Band).SSID && !factoryWiFiFirstBootSSIDs(p.Band)[ssid] {
 			return false, factoryWiFiAlreadySet
 		}
 	}
 	return true, ""
+}
+
+// factoryWiFiFirstBootSSIDs are the names the firmware's first boot gives a
+// main module's radios (/etc/uci-defaults/99-lrap-wifi-init, before that
+// /sbin/boot_times.sh): a prefix and get_wifi_mac, the last six hex digits of
+// ra0's MAC -- the digits factoryWiFiNames uses too. Without them a unit that
+// had just been through its first boot looked as if someone had set its WiFi,
+// and kept the first-boot names and the shared password.
+func factoryWiFiFirstBootSSIDs(band mtkBand) map[string]bool {
+	mac, err := factoryWiFiMAC()
+	if err != nil {
+		return nil
+	}
+	hex := strings.ToUpper(strings.NewReplacer(":", "", "-", "").Replace(strings.TrimSpace(mac)))
+	if len(hex) != 12 {
+		return nil
+	}
+	tail := hex[6:]
+	if band == mtkBand5G {
+		return map[string]bool{"RoobuckAC5.8_" + tail: true, "MT7981_5.8_" + tail: true}
+	}
+	return map[string]bool{"RoobuckAC2.4_" + tail: true, "MT7981_2.4_" + tail: true}
 }
 
 func recordFactoryWiFi(r factoryWiFiRecord) {

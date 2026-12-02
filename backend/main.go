@@ -305,6 +305,7 @@ func main() {
 	// name on every module (wifi_defaults.go). In the background: it waits for
 	// the antenna modules to come up first.
 	go applyFactoryWiFiDefaults()
+	startModuleWiFiSync()
 	// Blocked clients lose their established connections through a firewall
 	// include in /var, which a reboot empties (blocked_clients.go).
 	writeBlockedClientsScriptAtStartup()

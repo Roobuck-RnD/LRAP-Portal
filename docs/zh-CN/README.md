@@ -105,6 +105,8 @@ go test . -count=1
 
 **portal 如何访问天线子模块**（2026-12-02 起）。通过每个子模块的 rpcd，以 `lrap-portal` 身份登录（`backend/module_auth.go`）。密码是这台设备独有的，由 portal 在第一次需要时生成，存放在 `/etc/lrap-keel/portal/module-key`（只有 root 能读；`/etc/lrap-keel` 在升级和恢复出厂时都会保留）。从没接触过 portal 的子模块（新的，或者自己恢复出厂后）仍然接受匿名调用，所以 portal 在第一次连接时为它设置好登录账号，并关闭匿名访问：此后它的匿名会话只能用来登录，主模块上除了 portal（root）以外，谁都不能操作子模块。在此之前，主模块上的任何账号都可以，包括客户的低权限远程 SSH。调用方仍然把 `AnonSID` 传给 `ubusCallJSONAt`；如果地址在管理网段内，它会被换成该子模块的会话。一台设备的 portal 密钥和它的子模块登录账号是配套的：被另一台设备设置过的子模块会拒绝这台设备，直到该子模块恢复出厂。
 
+**所有模块同一个 Wi-Fi 网络**（2026-12-02 起）。保存 Wi-Fi 时，以及设置出厂 Wi-Fi 时，portal 会把同样的名称和密码写到主模块和每个天线子模块上。错过了这一步的子模块（单独恢复过出厂，或者换上的新子模块）开机后用的是固件首次开机给的 Wi-Fi：名称是它自己的，密码是 `12345678`，因为这台设备自己的 Wi-Fi 密码只保存在主模块上。所以从启动后第三分钟起，portal 每分钟把每个能连上的子模块和主模块比较一次，名称或密码不同的，就改成主模块的；子模块自己的信道、频宽和功率保持不变（`backend/module_wifi_sync.go`）。正在应用保存、由 Mesh 管理 Wi-Fi，或者出厂 Wi-Fi 还没设置时，都不做。只要射频上用的还是镜像里的名称，或者固件首次开机给的名称（`RoobuckAC2.4_`/`RoobuckAC5.8_` 或 `MT7981_2.4_`/`MT7981_5.8_`，后接 ra0 MAC 的最后六位十六进制），就算出厂 Wi-Fi 还没设置（`backend/wifi_defaults.go`）。网口一有信号，portal 就会观察它十轮接管扫描，即使子模块看起来已经在线也不例外。这样，一开始有应答、随后又掉出管理网段的子模块（自己恢复出厂后重建网络时就出现过）仍会被接管，而不是在它第一次应答时就被放弃（`backend/antenna_management_vlan.go`）。
+
 之后，固件版本只通过云平台的发布存储桶、由客户自己发起的分批升级（rollout）到达客户手中（lrap-ops 的 `Publish-Firmware.ps1`；[`docs/zh-CN/CLOUD.md`](https://github.com/Roobuck-RnD/lrap-ops/blob/main/docs/zh-CN/CLOUD.md) 中的“固件版本（S3）”）。
 
 ## Vite 模板说明
