@@ -9,7 +9,8 @@
 # was never tied to the WAN port.
 #
 # Here, before the network and the LEDs start, so nothing is restarted:
-#   main module (it has lan4): hostname RoobuckAC, WAN LED on eth1;
+#   main module (it has lan4): hostname RoobuckAC, WAN LED on eth1, and
+#   its LAN on lan1-lan5 if it was left on eth0 (below);
 #   antenna module: hostname RoobuckAP, ra0 and rax0 on br-lan (the Wi-Fi
 #   driver adds them itself when it brings the Wi-Fi up; listing them keeps
 #   them on the bridge through a network restart).
@@ -43,6 +44,23 @@ if ifconfig -a 2>/dev/null | grep -q lan4; then
 		uci set system.wan_led.trigger='netdev'
 		uci set system.wan_led.dev='eth1'
 		uci set system.wan_led.mode='link tx rx'
+	fi
+	# Main module images 1.13 to 2.1 shipped /etc/board.d/02_network without
+	# the execute bit, and board_detect skips such scripts, so a unit first
+	# booted on one of them (new, or after a factory reset) got OpenWrt's
+	# fallback: br-lan on eth0, the switch's CPU port, with no LAN port on it.
+	# The LAN was down and its clients got no address. Put br-lan on the
+	# ports 02_network gives this board, and let board.json be made again
+	# where the image has that script fixed.
+	config_load network
+	config_foreach find_brlan device
+	if [ -n "$brlan" ] && [ "$(uci -q get network.$brlan.ports)" = "eth0" ]; then
+		uci -q delete network.$brlan.ports
+		for p in lan1 lan2 lan3 lan4 lan5; do
+			uci add_list network.$brlan.ports="$p"
+		done
+		uci commit network
+		[ -x /etc/board.d/02_network ] && rm -f /etc/board.json && board_detect
 	fi
 else
 	set_hostname RoobuckAP

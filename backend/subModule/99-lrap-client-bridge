@@ -1,0 +1,31 @@
+#!/bin/sh
+# Antenna module: its client bridge (br-lan: the chassis link eth1 and its own
+# Wi-Fi) only carries the customer's traffic; the module itself is reached on
+# the management VLAN alone (antenna_mgmt, eth1.200, where the portal signs
+# in). The SDK's defaults gave br-lan an IPv6 link-local address and a ULA
+# (ip6assign) and the lan zone accepted everything, so any device on the
+# customer's LAN, wired or on the module's own Wi-Fi, reached the module's web
+# server, rpcd and SSH over IPv6. A module that has not yet met a portal (new,
+# or after its own factory reset) grants the anonymous session /bin/sh
+# (99-lrap-portal-login, backend/module_auth.go), so until the portal had set
+# its login up that was root on the module from the customer's LAN.
+#
+# After this br-lan has no address at all, and the lan zone drops what is sent
+# to the module itself. Bridged traffic is not filtered by it, so the
+# customer's clients are not affected; antenna_mgmt is in no zone and keeps
+# the default policy.
+#
+# Run on the first boot of every image, an upgrade that keeps settings
+# included. Idempotent.
+
+for s in $(uci -q show network | sed -n 's/^network\.\([^.=]*\)=device$/\1/p'); do
+	[ "$(uci -q get "network.$s.name")" = "br-lan" ] && uci set "network.$s.ipv6=0"
+done
+uci -q delete network.lan.ip6assign
+uci commit network
+
+for s in $(uci -q show firewall | sed -n 's/^firewall\.\([^.=]*\)=zone$/\1/p'); do
+	[ "$(uci -q get "firewall.$s.name")" = "lan" ] && uci set "firewall.$s.input=DROP"
+done
+uci commit firewall
+exit 0
