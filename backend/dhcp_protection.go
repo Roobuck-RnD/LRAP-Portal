@@ -19,7 +19,6 @@ const (
 	managedAntennaLeaseTime       = "5m"
 	managedAntennaVendorSection   = "rbap_vc"
 	ordinaryClientDHCPSection     = "lan"
-	managedAntennaDHCPLeasePath   = "/tmp/dhcp.leases"
 	protectedDHCPReconcileTimeout = 60 * time.Second
 )
 
@@ -36,6 +35,9 @@ type managedAntennaDHCPLease struct {
 }
 
 var protectedDHCPMu sync.Mutex
+
+// managedAntennaDHCPLeasePath is a variable so tests can supply a lease file.
+var managedAntennaDHCPLeasePath = "/tmp/dhcp.leases"
 
 // parseProtectedDHCPExport keeps option and list values separate. This matters
 // because OpenWrt's dnsmasq init script only consumes DHCP range tags declared
@@ -233,12 +235,45 @@ func ensureProtectedDHCPConfig(commit bool, restartDNSMasq bool) (bool, error) {
 	return true, nil
 }
 
+// parseManagedAntennaDHCPLeases returns the leases that carry the Antenna
+// hostname. It finds candidates; it cannot count Antennas, because dnsmasq lets
+// only one lease hold a name -- see parseAntennaPoolDHCPLeases.
 func parseManagedAntennaDHCPLeases(raw string) []managedAntennaDHCPLease {
+	leases := make([]managedAntennaDHCPLease, 0)
+	for _, lease := range parseDHCPLeases(raw) {
+		if strings.EqualFold(lease.Hostname, managedAntennaVendorClass) {
+			leases = append(leases, lease)
+		}
+	}
+	return leases
+}
+
+// parseAntennaPoolDHCPLeases returns every lease on an Antenna management
+// address, whatever name it carries.
+//
+// Every Antenna calls itself RoobuckAP, and dnsmasq takes a name away from the
+// lease that held it when another client claims it, so the others are written
+// with "*". Measured on a chassis with four Antennas, all renewed within the
+// last minute: one RoobuckAP row and three "*" rows. Waiting for all four by
+// name could never succeed, and Enable Mesh timed out every time. The pool is
+// served only to the RoobuckAP vendor class, so the address identifies an
+// Antenna and the caller matches its MAC.
+func parseAntennaPoolDHCPLeases(raw string) []managedAntennaDHCPLease {
+	leases := make([]managedAntennaDHCPLease, 0)
+	for _, lease := range parseDHCPLeases(raw) {
+		if isAntennaManagementIP(lease.IP) {
+			leases = append(leases, lease)
+		}
+	}
+	return leases
+}
+
+func parseDHCPLeases(raw string) []managedAntennaDHCPLease {
 	leases := make([]managedAntennaDHCPLease, 0)
 	scanner := bufio.NewScanner(strings.NewReader(raw))
 	for scanner.Scan() {
 		fields := strings.Fields(scanner.Text())
-		if len(fields) < 4 || !strings.EqualFold(fields[3], managedAntennaVendorClass) {
+		if len(fields) < 4 {
 			continue
 		}
 		mac := firmwareNormalizeMAC(fields[1])
@@ -261,6 +296,14 @@ func readManagedAntennaDHCPLeases() ([]managedAntennaDHCPLease, error) {
 		return nil, fmt.Errorf("read %s failed: %w", managedAntennaDHCPLeasePath, err)
 	}
 	return parseManagedAntennaDHCPLeases(string(raw)), nil
+}
+
+func readAntennaPoolDHCPLeases() ([]managedAntennaDHCPLease, error) {
+	raw, err := os.ReadFile(managedAntennaDHCPLeasePath)
+	if err != nil {
+		return nil, fmt.Errorf("read %s failed: %w", managedAntennaDHCPLeasePath, err)
+	}
+	return parseAntennaPoolDHCPLeases(string(raw)), nil
 }
 
 func isAntennaManagementIP(ip string) bool {
@@ -337,11 +380,11 @@ func waitForManagedAntennaMACsInPool(macs []string, timeout time.Duration) error
 
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
-		leases, err := readManagedAntennaDHCPLeases()
+		leases, err := readAntennaPoolDHCPLeases()
 		if err == nil {
 			found := make(map[string]bool, len(wanted))
 			for _, lease := range leases {
-				if wanted[lease.MAC] && isAntennaManagementIP(lease.IP) {
+				if wanted[lease.MAC] {
 					found[lease.MAC] = true
 				}
 			}

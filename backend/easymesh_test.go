@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -982,6 +983,59 @@ func TestManagementLeaseWaitSucceedsWithNoAntennas(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed > 5*time.Second {
 		t.Fatalf("the empty wait blocked for %v instead of returning immediately", elapsed)
+	}
+}
+
+// Every Antenna calls itself RoobuckAP and dnsmasq lets one lease hold a name,
+// so three of four rows read "*". These rows are the shape measured on a chassis
+// where all four were online and Enable Mesh still timed out.
+const fourAntennaLeases = `1798027132 d2:bb:4f:00:00:01 10.10.18.174 * *
+1797984894 be:02:44:00:00:05 172.31.255.5 RoobuckAP 01:f0:a8:82:00:00:05
+1797984887 36:25:5f:00:00:04 172.31.255.4 * 01:f0:a8:82:00:00:04
+1797984887 ce:5c:f9:00:00:03 172.31.255.3 * 01:f0:a8:82:00:00:03
+1797984883 a6:23:5f:00:00:02 172.31.255.2 * 01:f0:a8:82:00:00:02
+`
+
+func useAntennaLeaseFile(t *testing.T, content string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "dhcp.leases")
+	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	original := managedAntennaDHCPLeasePath
+	managedAntennaDHCPLeasePath = path
+	t.Cleanup(func() { managedAntennaDHCPLeasePath = original })
+}
+
+func TestManagementLeaseWaitFindsEveryAntennaSharingOneHostname(t *testing.T) {
+	useAntennaLeaseFile(t, fourAntennaLeases)
+	macs := []string{"A6:23:5F:00:00:02", "CE:5C:F9:00:00:03", "36:25:5F:00:00:04", "BE:02:44:00:00:05"}
+	modules := make([]ManagedModule, 0, len(macs))
+	for _, mac := range macs {
+		modules = append(modules, ManagedModule{MAC: mac})
+	}
+	leases, err := waitForEasyMeshManagementLeases(modules, 2*time.Second)
+	if err != nil {
+		t.Fatalf("four online Antennas were not all found: %v", err)
+	}
+	for i, mac := range macs {
+		if want := fmt.Sprintf("172.31.255.%d", i+2); leases[mac] != want {
+			t.Fatalf("%s: got address %q, want %q", mac, leases[mac], want)
+		}
+	}
+	if err := waitForManagedAntennaMACsInPool(macs, 2*time.Second); err != nil {
+		t.Fatalf("the pool wait missed an Antenna without a name: %v", err)
+	}
+}
+
+// Dropping the name must not let any lease stand in for a missing Antenna.
+func TestManagementLeaseWaitStillFailsForAMissingAntenna(t *testing.T) {
+	useAntennaLeaseFile(t, fourAntennaLeases)
+	// The first is unknown; the second is a client on the ordinary LAN.
+	for _, mac := range []string{"02:00:00:00:00:99", "D2:BB:4F:00:00:01"} {
+		if _, err := waitForEasyMeshManagementLeases([]ManagedModule{{MAC: mac}}, 1100*time.Millisecond); err == nil {
+			t.Fatalf("%s holds no management address but was accepted", mac)
+		}
 	}
 }
 

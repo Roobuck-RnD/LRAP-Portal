@@ -1619,7 +1619,7 @@ func waitForEasyMeshManagementLeases(modules []ManagedModule, timeout time.Durat
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
 		found := make(map[string]string, len(wanted))
-		leases, _ := readManagedAntennaDHCPLeases()
+		leases, _ := readAntennaPoolDHCPLeases()
 		for _, lease := range leases {
 			mac := strings.ToUpper(lease.MAC)
 			if wanted[mac] && strings.HasPrefix(lease.IP, "172.31.255.") {
