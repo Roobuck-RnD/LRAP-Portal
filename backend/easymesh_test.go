@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -1927,6 +1928,95 @@ func TestNeighboursWithoutAnAddressAreIgnored(t *testing.T) {
 	// Matching is done in lower case, the way the topology reports BSSIDs.
 	if got["dc:84:03:01:57:80"] != "10.10.18.127" {
 		t.Fatalf("neighbour addresses = %v, want the MAC lower-cased and mapped to its IPv4", got)
+	}
+}
+
+// runAgentHandoffWorker runs the real handoff worker in a shell against stubs.
+// The Root offers the servers in offered; resolvAuto is what netifd wrote. It
+// returns the DNS servers dnsmasq is left with and how often it was restarted.
+func runAgentHandoffWorker(t *testing.T, offered, resolvAuto, existing string) (string, int) {
+	t.Helper()
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh to run the worker")
+	}
+	dir := filepath.ToSlash(t.TempDir())
+	write := func(name, content string) {
+		t.Helper()
+		path := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("servers", existing)
+	write("restarts", "")
+	write("tmp/resolv.conf.d/resolv.conf.auto", resolvAuto)
+	write("bin/sleep", "#!/bin/sh\nexit 0\n")
+	write("bin/uci", `#!/bin/sh
+case "$*" in
+	*"get dhcp.@dnsmasq[0].server") cat "$D/servers";;
+	"add_list dhcp.@dnsmasq[0].server="*) echo "$(cat "$D/servers") ${2#*=}" >"$D/servers";;
+esac
+exit 0
+`)
+	write("bin/ip", `#!/bin/sh
+case "$*" in
+	*addr*) if [ -f "$D/leased" ]; then echo "    inet 10.10.18.153/24 scope global br-lan"; else echo "    inet 10.10.18.1/24 scope global br-lan"; fi;;
+	*route*) echo "default via 10.10.18.1 ";;
+esac
+`)
+	// Like the real one: runs the script it was given, or the default script.
+	write("bin/udhcpc", `#!/bin/sh
+script=$D/default.script
+while [ $# -gt 0 ]; do [ "$1" = -s ] && script=$2; shift; done
+export dns="$OFFERED"
+sh "$script" deconfig
+sh "$script" bound
+`)
+	write("default.script", "#!/bin/sh\n[ \"$1\" = bound ] && touch \"$D/leased\"\nexit 0\n")
+	write("dnsmasq", "#!/bin/sh\necho \"$1\" >>\"$D/restarts\"\n")
+
+	worker := strings.NewReplacer(
+		"/usr/share/udhcpc/default.script", dir+"/default.script",
+		"/etc/init.d/dnsmasq", dir+"/dnsmasq",
+		"/tmp/", dir+"/tmp/",
+	).Replace(easyMeshAgentHandoffWorker(1))
+	command := exec.Command("sh", "-c", `PATH="$(cd "$D/bin" && pwd):$PATH"; `+worker)
+	command.Env = append(os.Environ(), "D="+dir, "OFFERED="+offered)
+	if out, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("handoff worker failed: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(dir + easyMeshHandoffReady); err != nil {
+		t.Fatalf("the worker did not report the handoff ready: %v", err)
+	}
+	servers, _ := os.ReadFile(dir + "/servers")
+	restarts, _ := os.ReadFile(dir + "/restarts")
+	return strings.Join(strings.Fields(string(servers)), " "), strings.Count(string(restarts), "restart")
+}
+
+// OpenWrt's udhcpc script drops the DNS servers the Root offers, so a joined
+// Agent reached the internet by address but could not look up a name: its cloud
+// agent stayed offline and its clock was never set.
+func TestAgentHandoffTakesTheRootsDNS(t *testing.T) {
+	for _, test := range []struct {
+		name, offered, resolvAuto, existing, want string
+		restarts                                  int
+	}{
+		// The first restart is the one that stops the Agent's client DHCP.
+		{"offered", "10.10.18.1", "", "", "10.10.18.1", 2},
+		{"two offered, one already there", "10.10.18.1 9.9.9.9", "", "9.9.9.9", "9.9.9.9 10.10.18.1", 2},
+		{"already configured", "10.10.18.1", "", "10.10.18.1", "10.10.18.1", 1},
+		{"none offered falls back to the gateway", "", "", "", "10.10.18.1", 2},
+		{"none offered but netifd has one", "", "nameserver 192.168.1.1\n", "", "", 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			servers, restarts := runAgentHandoffWorker(t, test.offered, test.resolvAuto, test.existing)
+			if servers != test.want || restarts != test.restarts {
+				t.Fatalf("servers %q after %d restarts, want %q after %d", servers, restarts, test.want, test.restarts)
+			}
+		})
 	}
 }
 

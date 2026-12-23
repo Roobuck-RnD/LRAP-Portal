@@ -62,6 +62,8 @@ const (
 	easyMeshHandoffReady   = "/tmp/lrap-mesh-agent-handoff.ready"
 	easyMeshHandoffFailed  = "/tmp/lrap-mesh-agent-handoff.failed"
 	easyMeshHandoffPID     = "/tmp/lrap-mesh-agent-handoff.pid"
+	easyMeshAgentDNSScript = "/tmp/lrap-mesh-agent-dhcp.script"
+	easyMeshAgentDNSFile   = "/tmp/lrap-mesh-agent-dns"
 	easyMeshRebootPID      = "/tmp/lrap-mesh-reboot.pid"
 )
 
@@ -4244,7 +4246,56 @@ func syncEasyMeshFronthaul() error {
 	return nil
 }
 
+// easyMeshAgentDNSFunctions defines, in shell, the two steps that give an Agent
+// the Root's DNS servers.
+//
+// The handoff takes its address with a one-shot udhcpc, and OpenWrt's
+// /usr/share/udhcpc/default.script sets the address and the route and ignores
+// the DNS servers in the same answer. netifd never learns of the lease either,
+// so resolv.conf.auto stays empty. Measured on a joined Agent: 1.1.1.1 answered
+// over the Mesh while every name failed, so the cloud agent never came back and
+// the clock, two days slow, was never set. Its WiFi clients were fine, because
+// the Root answers their DNS itself.
+//
+// write_dhcp_script wraps the default script to keep what the Root offered.
+// use_root_dns gives it to dnsmasq as upstream servers. They go in the dhcp
+// configuration, not in resolv.conf.auto, because netifd rewrites that file on
+// every interface event; a Leave puts back the dhcp file from the snapshot, so
+// nothing is left behind. An Agent that netifd already gave a server, as after a
+// reboot, is left alone, and a missing DNS option falls back to the gateway.
+func easyMeshAgentDNSFunctions() string {
+	return `write_dhcp_script() {
+	cat >` + easyMeshAgentDNSScript + ` <<'LRAP_DHCP'
+#!/bin/sh
+case "$1" in bound|renew) echo "$dns" >` + easyMeshAgentDNSFile + `;; esac
+exec /usr/share/udhcpc/default.script "$@"
+LRAP_DHCP
+	chmod 755 ` + easyMeshAgentDNSScript + `
+}
+use_root_dns() {
+	servers=$(cat ` + easyMeshAgentDNSFile + ` 2>/dev/null)
+	if [ -z "$servers" ]; then
+		if grep -q '^nameserver' /tmp/resolv.conf.d/resolv.conf.auto 2>/dev/null; then return 0; fi
+		servers=$(ip -4 route show default dev br-lan 2>/dev/null | sed -n 's/.*via \([0-9.]*\).*/\1/p' | head -n 1)
+	fi
+	changed=0
+	for server in $servers; do
+		case " $(uci -q get dhcp.@dnsmasq[0].server) " in *" $server "*) continue;; esac
+		uci add_list dhcp.@dnsmasq[0].server="$server" && changed=1
+	done
+	if [ "$changed" = 1 ]; then uci commit dhcp && /etc/init.d/dnsmasq restart; fi
+	return 0
+}
+`
+}
+
 func easyMeshScheduleAgentHandoffCommand(delaySeconds int) string {
+	return "rm -f " + easyMeshHandoffReady + " " + easyMeshHandoffFailed + " " + easyMeshHandoffPID +
+		"; /sbin/start-stop-daemon -S -b -m -p " + easyMeshHandoffPID + " -x /bin/sh -- -c " +
+		shellSingleQuote(easyMeshAgentHandoffWorker(delaySeconds)+" >/tmp/lrap-mesh-agent-handoff.log 2>&1") + "; echo scheduled"
+}
+
+func easyMeshAgentHandoffWorker(delaySeconds int) string {
 	if delaySeconds < 1 {
 		delaySeconds = 1
 	}
@@ -4263,9 +4314,10 @@ func easyMeshScheduleAgentHandoffCommand(delaySeconds int) string {
 	// So the uci change is committed for future boots, but the address is
 	// acquired here with udhcpc against the live bridge instead of being applied
 	// by a netifd reload.
-	worker := fmt.Sprintf(`set -e
+	return easyMeshAgentDNSFunctions() + fmt.Sprintf(`set -e
 sleep %d
-rm -f %s %s
+rm -f %s %s `+easyMeshAgentDNSFile+`
+write_dhcp_script
 uci set dhcp.lan.ignore=1
 uci set dhcp.lan.lrap_client_enabled=0
 uci commit dhcp
@@ -4279,18 +4331,16 @@ uci commit network
 i=0
 while [ "$i" -lt 12 ]; do
 	if ip -4 addr show dev br-lan scope global 2>/dev/null | grep -q "inet " && ! ip -4 addr show dev br-lan scope global 2>/dev/null | grep -q "inet %s/"; then
+		use_root_dns || true
 		touch %s
 		exit 0
 	fi
-	udhcpc -i br-lan -q -t 4 -T 3 -H RoobuckAC -V RoobuckAC >/dev/null 2>&1 || true
+	udhcpc -i br-lan -q -t 4 -T 3 -s `+easyMeshAgentDNSScript+` -H RoobuckAC -V RoobuckAC >/dev/null 2>&1 || true
 	i=$((i + 1))
 	sleep 2
 done
 echo no-root-dhcp-lease >%s
 exit 1`, delaySeconds, easyMeshHandoffReady, easyMeshHandoffFailed, ACManagementIP, easyMeshHandoffReady, easyMeshHandoffFailed)
-	return "rm -f " + easyMeshHandoffReady + " " + easyMeshHandoffFailed + " " + easyMeshHandoffPID +
-		"; /sbin/start-stop-daemon -S -b -m -p " + easyMeshHandoffPID + " -x /bin/sh -- -c " +
-		shellSingleQuote(worker+" >/tmp/lrap-mesh-agent-handoff.log 2>&1") + "; echo scheduled"
 }
 
 // How often an Agent re-asks the Root for the address it already holds.
