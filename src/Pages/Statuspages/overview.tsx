@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { useCurrentAllModuleStore } from '@/states/allModuleState'
 import useDevModeStore from '@/states/devModeState'
-import { apiFetch } from '@/utils/http'
+import { apiFetch, responseError } from '@/utils/http'
 import { confirmDialog } from '@/components/ui/confirm'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -325,8 +325,7 @@ function Overview(): JSX.Element {
       })
 
       if (!res.ok) {
-        const preview = await res.text().catch(() => '')
-        throw new Error(`HTTP ${res.status} for ${who} :: ${preview.slice(0, 180)}`)
+        throw new Error(await responseError(res, `Could not load ${who}`))
       }
 
       const ct = res.headers.get('content-type') || ''
@@ -389,8 +388,7 @@ function Overview(): JSX.Element {
         })
 
         if (!res.ok) {
-          const preview = await res.text().catch(() => '')
-          throw new Error(`HTTP ${res.status} :: ${preview.slice(0, 180)}`)
+          throw new Error(await responseError(res, 'Could not load static leases'))
         }
 
         const list = (await res.json()) as StaticEntry[]
@@ -627,14 +625,13 @@ function Overview(): JSX.Element {
       })
 
       if (!res.ok) {
-        const preview = await res.text().catch(() => '')
-        throw new Error(`Reset DHCP failed: HTTP ${res.status} :: ${preview.slice(0, 180)}`)
+        throw new Error(await responseError(res, 'Reset DHCP failed'))
       }
 
       await loadACLeases()
     } catch (e) {
       console.error('Reset DHCP failed:', e)
-      toast.error('Reset DHCP failed', { description: String(e) })
+      toast.error('Reset DHCP failed', { description: e instanceof Error ? e.message : String(e) })
     } finally {
       setResettingDhcp(false)
       setIsConfiguring(false)
@@ -660,14 +657,13 @@ function Overview(): JSX.Element {
       })
 
       if (!res.ok) {
-        const preview = await res.text().catch(() => '')
-        throw new Error(`Set static lease failed: HTTP ${res.status} :: ${preview.slice(0, 180)}`)
+        throw new Error(await responseError(res, 'Set static lease failed'))
       }
 
       await loadStaticMap()
     } catch (e) {
       console.error('Set static lease failed:', e)
-      toast.error('Set static lease failed', { description: String(e) })
+      toast.error('Set static lease failed', { description: e instanceof Error ? e.message : String(e) })
     } finally {
       setPendingKey(null)
       setIsConfiguring(false)
@@ -687,14 +683,13 @@ function Overview(): JSX.Element {
       })
 
       if (!res.ok) {
-        const preview = await res.text().catch(() => '')
-        throw new Error(`Unset static lease failed: HTTP ${res.status} :: ${preview.slice(0, 180)}`)
+        throw new Error(await responseError(res, 'Unset static lease failed'))
       }
 
       await loadStaticMap()
     } catch (e) {
       console.error('Unset static lease failed:', e)
-      toast.error('Unset static lease failed', { description: String(e) })
+      toast.error('Unset static lease failed', { description: e instanceof Error ? e.message : String(e) })
     } finally {
       setPendingKey(null)
       setIsConfiguring(false)

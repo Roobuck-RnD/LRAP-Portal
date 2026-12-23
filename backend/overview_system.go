@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -25,6 +26,26 @@ type SysInfo struct {
 	LocalTime       string `json:"local_time"`
 	Uptime          string `json:"uptime"`
 	LoadAverage     string `json:"load_average"`
+	// Temperature is the SoC's, where the kernel exposes a thermal zone; left
+	// out otherwise, and the page then shows no Temperature line.
+	Temperature string `json:"temperature,omitempty"`
+}
+
+// thermalZonePath is the SoC's first thermal zone, in thousandths of a degree.
+var thermalZonePath = "/sys/class/thermal/thermal_zone0/temp"
+
+// readLocalTemperature gives the SoC temperature as "52.3 °C", or "" when the
+// kernel has no thermal zone or reports something implausible.
+func readLocalTemperature() string {
+	b, err := os.ReadFile(thermalZonePath)
+	if err != nil {
+		return ""
+	}
+	milli, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil || milli < -40000 || milli > 150000 {
+		return ""
+	}
+	return fmt.Sprintf("%.1f °C", float64(milli)/1000)
 }
 
 func getArchitecture() string {
@@ -66,7 +87,9 @@ func getSysInfoViaUbus(r *http.Request) (SysInfo, error) {
 		}
 
 		customVersion := readLocalLRAPVersion()
-		return mapToSysInfo(board, info, arch, customVersion), nil
+		sys := mapToSysInfo(board, info, arch, customVersion)
+		sys.Temperature = readLocalTemperature()
+		return sys, nil
 	}
 
 	// Remote sub-module (unauthenticated zero SID; the sub-module's rpcd unauth ACL must allow system.board/info/file.read)

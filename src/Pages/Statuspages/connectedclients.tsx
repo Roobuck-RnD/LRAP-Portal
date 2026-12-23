@@ -234,6 +234,20 @@ function ConnectedClients(): JSX.Element {
       // last complete data visible while polling recovers instead of replacing
       // it with Router-only/zero data.
       if (!nextCollectionComplete && hasCompleteSnapshotRef.current) {
+        // An Antenna whose link is up but which stopped answering still shows,
+        // as Offline; the others keep their last complete data.
+        const offline = nextModules.filter((mod) => mod.type === 'ap' && mod.online === false)
+        if (offline.length > 0) {
+          setModules((prev) => {
+            const offlineIds = new Set(offline.map((mod) => mod.module_id))
+            const merged = [
+              ...prev.filter((mod) => !offlineIds.has(mod.module_id)),
+              ...offline
+            ].sort(compareManagedModules)
+            modulesSnapshotRef.current = stableStringifyModules(merged)
+            return merged
+          })
+        }
         setError(null)
         hasLoadedOnceRef.current = true
         return
@@ -564,7 +578,7 @@ function ConnectedClients(): JSX.Element {
               <Monitor className="mx-auto mb-3 h-8 w-8 text-muted-foreground" />
               <div className="text-sm font-medium text-foreground">No connected clients found</div>
               <div className="mt-1 text-xs text-muted-foreground">
-                Try refreshing or clearing the search filter.
+                The list updates every 5 seconds. Try clearing the search filter.
               </div>
             </div>
           ) : (

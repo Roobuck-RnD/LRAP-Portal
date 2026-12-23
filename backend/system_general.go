@@ -184,6 +184,22 @@ func getSystemGeneral(r *http.Request) (SystemConfigResp, error) {
 	}, nil
 }
 
+// hostnamePattern is one DNS label: letters, digits and hyphens, not starting
+// or ending with a hyphen, at most 63 characters.
+var hostnamePattern = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`)
+
+// validateHostname refuses a name the network could not carry: the hostname
+// is announced over DHCP and DNS, where only a plain label works.
+func validateHostname(hostname string) error {
+	if hostname == "" {
+		return fmt.Errorf("Enter a hostname.")
+	}
+	if !hostnamePattern.MatchString(hostname) {
+		return fmt.Errorf("The hostname may have up to 63 letters, digits and hyphens, and cannot start or end with a hyphen.")
+	}
+	return nil
+}
+
 // ---------- SET AC + sync AP timezone ----------
 
 func setSystemGeneral(r *http.Request, req SystemConfigReq) (SystemConfigSaveResp, error) {
@@ -360,6 +376,12 @@ func systemGeneralHandler(w http.ResponseWriter, r *http.Request) {
 
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			http.Error(w, `{"error":"bad json"}`, http.StatusBadRequest)
+			return
+		}
+
+		if err := validateHostname(strings.TrimSpace(req.Hostname)); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
 			return
 		}
 

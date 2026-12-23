@@ -51,6 +51,20 @@ function withAuthHeader(path: string, init?: RequestInit): RequestInit | undefin
   return { ...init, headers };
 }
 
+// The message to show for a failed response: the router's {"error": "..."}
+// when it sent one, its plain text when that is short, never raw JSON or HTML.
+export async function responseError(res: Response, fallback: string): Promise<string> {
+  const text = (await res.text().catch(() => '')).trim();
+  try {
+    const body = JSON.parse(text) as { error?: unknown };
+    if (body && typeof body.error === 'string' && body.error.trim()) return body.error.trim();
+  } catch {
+    // Not JSON.
+  }
+  if (text && !text.startsWith('{') && !text.startsWith('<') && text.length <= 200) return text;
+  return `${fallback} (HTTP ${res.status})`;
+}
+
 export async function apiFetch(path: string, init?: RequestInit) {
   const res = await fetch(`${API_BASE}${path}`, withAuthHeader(path, init));
 

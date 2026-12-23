@@ -437,7 +437,7 @@ export default function EasyMesh() {
     const confirmed = await confirmDialog({
       title: 'Synchronize Mesh client WiFi?',
       description:
-        'This keeps the EasyMesh Backhaul active and applies this device\'s client WiFi to the selected directional Antenna. WiFi may pause briefly while the Radio reloads.',
+        'This re-applies this device\'s client WiFi to the Mesh engine and refreshes it on every connected Agent. The Backhaul stays up; client WiFi may pause briefly.',
       confirmText: 'Synchronize WiFi'
     })
     if (!confirmed) return
@@ -451,7 +451,7 @@ export default function EasyMesh() {
     const confirmed = await confirmDialog({
       title: isAgent ? 'Join the Root Controller?' : 'Open wireless onboarding window?',
       description: isAgent
-        ? 'Open onboarding on the Root first. This Agent will wait up to five minutes for its selected directional Antenna to connect. DHCP and the current management address remain unchanged if pairing fails; after success, this session will move to the Root network.'
+        ? 'Open onboarding on the Root first. This Agent will wait up to five minutes to connect to the Root over its own Radio. DHCP and the current management address remain unchanged if pairing fails; after success, this session will move to the Root network.'
         : 'Then run onboarding on one joining Agent within five minutes. Only one new Mesh device should be in onboarding mode nearby.',
       confirmText: isAgent ? 'Join Root' : 'Start onboarding'
     })
@@ -544,7 +544,7 @@ export default function EasyMesh() {
               {transition === 'agent_handoff'
                 ? 'This Agent is transferring DHCP and client networking to the Root Controller. The current connection may briefly disconnect.'
                 : transition === 'radio_prepare'
-                  ? "The second BSSID is being reserved and the Agent hardware is rebooting once. Reconnect to this device's WiFi afterward, then continue with Enable Turnkey."
+                  ? "The Mesh Radio layout is being written and this device is rebooting once. Reconnect to this device's WiFi afterward; activation continues on its own."
                   : 'EasyMesh is stopping and the saved pre-Mesh network is being restored. Reconnect to this device’s original WiFi afterward.'}
             </p>
             <div className="mt-7 font-mono text-5xl font-semibold tabular-nums text-primary">
@@ -649,7 +649,7 @@ export default function EasyMesh() {
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1.2fr)_minmax(360px,0.8fr)]">
         <SectionCard
           title="Node configuration"
-          description="The selected directional Antenna uses one Radio for both wireless backhaul and client coverage."
+          description="The main module's own Radios carry the wireless Backhaul. The Antenna modules keep serving clients and never join the Mesh."
           icon={<RadioTower className="size-5" />}
         >
           <div className="grid gap-5">
@@ -725,7 +725,7 @@ export default function EasyMesh() {
         </SectionCard>
 
         <SectionCard
-          title="Phase 1 activation"
+          title="Activation"
           description="Complete each guarded step in order."
           icon={<ShieldCheck className="size-5" />}
         >
@@ -895,7 +895,7 @@ export default function EasyMesh() {
       {status?.engine_running ? (
         <SectionCard
           title="Runtime diagnostics"
-          description="Raw MediaTek Turnkey output is shown for first-stage hardware validation."
+          description="Raw MediaTek Turnkey output, for troubleshooting."
           icon={<Activity className="size-5" />}
         >
           <div className="grid gap-4 lg:grid-cols-2">

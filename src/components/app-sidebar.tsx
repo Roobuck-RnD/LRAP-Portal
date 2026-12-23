@@ -64,7 +64,7 @@ const data = {
       items: [
         { title: 'Interfaces', url: 'interfaces' },
         { title: 'VLANs', url: 'vlans' },
-        { title: 'DHCP and DNS', url: 'DHCPandDNS' },
+        { title: 'Static Leases', url: 'DHCPandDNS' },
         { title: 'Static Routes', url: 'staticroutes' },
         { title: 'Firewall', url: 'firewall' }
       ]

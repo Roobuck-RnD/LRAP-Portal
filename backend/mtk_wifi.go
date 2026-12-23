@@ -1870,7 +1870,8 @@ func validateSSIDAndPass(label string, ssid string, pass string) error {
 		return fmt.Errorf("%s ssid/password cannot contain newline characters", label)
 	}
 
-	if pass != "" && len(pass) < 8 {
+	// Every network is WPA2/WPA3 (AuthMode below), which needs a passphrase.
+	if len(pass) < 8 {
 		return fmt.Errorf("%s password must be at least 8 characters", label)
 	}
 

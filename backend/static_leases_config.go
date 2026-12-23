@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"os"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -27,6 +26,10 @@ type staticLeaseValidationError struct {
 func (e staticLeaseValidationError) Error() string {
 	return e.message
 }
+
+// staticLeaseFirstHost is the offset of the first address in the LAN subnet a
+// fixed address may take (see staticLeaseValidateAssignment).
+const staticLeaseFirstHost = 6
 
 var staticLeaseMACPattern = regexp.MustCompile(`^([0-9A-F]{2}:){5}[0-9A-F]{2}$`)
 
@@ -151,6 +154,12 @@ func staticLeaseUpsert(sid, mac, ip, name string) (string, bool, error) {
 	netmask := strings.TrimSpace(ifaceValueToString(lanValues["netmask"]))
 	if err := staticLeaseValidateAssignment(existing, mac, ip, lanIP, netmask); err != nil {
 		return "", false, err
+	}
+	leasesRaw, _ := os.ReadFile(managedAntennaDHCPLeasePath)
+	if other := staticLeaseLeasedTo(string(leasesRaw), ip, mac, time.Now()); other != "" {
+		return "", false, staticLeaseValidationError{
+			message: fmt.Sprintf("IPv4 address is in use by another device (%s); choose another address", other),
+		}
 	}
 
 	targetSection := ""
@@ -311,19 +320,18 @@ func staticLeaseValidateAssignment(
 		return staticLeaseValidationError{message: "IPv4 address is outside the current LAN subnet"}
 	}
 
-	lanParts := strings.Split(lanIP, ".")
-	ipParts := strings.Split(ip, ".")
-	if len(lanParts) != 4 || len(ipParts) != 4 {
-		return staticLeaseValidationError{message: "invalid IPv4 address"}
-	}
-	lastOctet, err := strconv.Atoi(ipParts[3])
-	samePrefix := lanParts[0] == ipParts[0] &&
-		lanParts[1] == ipParts[1] &&
-		lanParts[2] == ipParts[2]
-	if err != nil || !samePrefix || lastOctet < 6 || lastOctet > 99 {
-		prefix := strings.Join(lanParts[:3], ".")
+	// A fixed address may be any host of the LAN from the subnet's seventh
+	// address on. Below that are the network address, the router (10.10.18.1)
+	// and the Antennas' protected pool (start=2, limit=4: dhcp_protection.go).
+	// It may lie inside the dynamic pool: dnsmasq never hands an address
+	// reserved for one MAC to another, and staticLeaseUpsert refuses one that
+	// another device is still leasing.
+	first := network + staticLeaseFirstHost
+	last := broadcast - 1
+	if ipValue < first || ipValue > last || ipValue == lanValue {
 		return staticLeaseValidationError{
-			message: fmt.Sprintf("IPv4 address must be between %s.6 and %s.99", prefix, prefix),
+			message: fmt.Sprintf("IPv4 address must be between %s and %s",
+				staticLeaseIPv4String(first), staticLeaseIPv4String(last)),
 		}
 	}
 
@@ -336,6 +344,37 @@ func staticLeaseValidateAssignment(
 	}
 
 	return nil
+}
+
+func staticLeaseIPv4String(v uint32) string {
+	return fmt.Sprintf("%d.%d.%d.%d", v>>24, v>>16&0xff, v>>8&0xff, v&0xff)
+}
+
+// staticLeaseLeasedTo names the MAC of another device that dnsmasq is still
+// leasing ip to, or returns "". Reserving an address that is leased to someone
+// else would leave the reserved device without it until that lease ran out
+// (up to the lease time, 12 hours by default). leasesRaw is dnsmasq's lease
+// file: "<expiry> <mac> <ip> <hostname> <client-id>" per line, expiry 0 for a
+// lease that never expires.
+func staticLeaseLeasedTo(leasesRaw, ip, mac string, now time.Time) string {
+	mac = staticLeaseNormalizeMAC(mac)
+	for _, line := range strings.Split(leasesRaw, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 3 || fields[2] != ip {
+			continue
+		}
+		var expiry int64
+		if _, err := fmt.Sscan(fields[0], &expiry); err != nil {
+			continue
+		}
+		if expiry != 0 && expiry <= now.Unix() {
+			continue
+		}
+		if other := staticLeaseNormalizeMAC(fields[1]); other != mac {
+			return other
+		}
+	}
+	return ""
 }
 
 func staticLeaseErrorStatus(err error) int {

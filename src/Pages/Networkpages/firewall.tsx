@@ -2,7 +2,7 @@
 import type { JSX } from 'react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
-import { apiFetch } from '@/utils/http'
+import { apiFetch, responseError } from '@/utils/http'
 import { confirmDialog } from '@/components/ui/confirm'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -94,10 +94,10 @@ const EMPTY_FORWARD: PortForwardForm = {
   name: '',
   enabled: true,
   proto: 'tcp',
-  src: 'lan',
+  src: 'wan',
   src_dip: '',
   src_dport: '',
-  dest: 'wan',
+  dest: 'lan',
   dest_ip: '',
   dest_port: ''
 }
@@ -188,8 +188,7 @@ export default function Firewall(): JSX.Element {
       })
 
       if (!res.ok) {
-        const txt = await res.text().catch(() => '')
-        throw new Error(txt || `HTTP ${res.status}`)
+        throw new Error(await responseError(res, 'Could not load the firewall'))
       }
 
       const json = (await res.json()) as FirewallResponse
@@ -226,8 +225,7 @@ export default function Firewall(): JSX.Element {
     })
 
     if (!res.ok) {
-      const txt = await res.text().catch(() => '')
-      throw new Error(txt || 'Operation failed')
+      throw new Error(await responseError(res, 'Operation failed'))
     }
   }
 

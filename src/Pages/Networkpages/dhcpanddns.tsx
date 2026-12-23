@@ -2,7 +2,7 @@
 import type { JSX } from 'react'
 import { useEffect, useState, useCallback, useMemo } from 'react'
 import { useCurrentAllModuleStore } from '@/states/allModuleState'
-import { apiFetch } from '@/utils/http'
+import { apiFetch, responseError } from '@/utils/http'
 import { Trash2, Plus, RefreshCw, Save, Server } from 'lucide-react'
 
 // Shadcn UI Components
@@ -59,9 +59,12 @@ const INITIAL_FORM: NewLeaseForm = {
   ipaddr: ''
 }
 
+// The router is 10.10.18.1 and the Antennas' protected pool is .2-.5, so a
+// fixed address starts at .6. It may be anywhere above that in the LAN subnet,
+// the dynamic pool included; the router checks the subnet's end and refuses an
+// address another device is still leasing.
 const STATIC_LEASE_PREFIX = '10.10.18'
 const STATIC_LEASE_MIN_HOST = 6
-const STATIC_LEASE_MAX_HOST = 99
 const STATIC_LEASES_CACHE_KEY = 'network.static-leases'
 
 // ---------- Helpers ----------
@@ -92,12 +95,8 @@ function getStaticLeaseIPError(
 
   const prefix = parts.slice(0, 3).join('.')
   const host = Number(parts[3])
-  if (
-    prefix !== STATIC_LEASE_PREFIX ||
-    host < STATIC_LEASE_MIN_HOST ||
-    host > STATIC_LEASE_MAX_HOST
-  ) {
-    return `Static IPv4 addresses must be between ${STATIC_LEASE_PREFIX}.${STATIC_LEASE_MIN_HOST} and ${STATIC_LEASE_PREFIX}.${STATIC_LEASE_MAX_HOST}.`
+  if (prefix === STATIC_LEASE_PREFIX && host < STATIC_LEASE_MIN_HOST) {
+    return `${STATIC_LEASE_PREFIX}.0 to ${STATIC_LEASE_PREFIX}.${STATIC_LEASE_MIN_HOST - 1} are reserved by the system.`
   }
 
   const normalizedMAC = normalizeMac(mac)
@@ -155,8 +154,7 @@ export default function DHCPandDNS(): JSX.Element {
     })
 
     if (!res.ok) {
-      const txt = await res.text().catch(() => '')
-      throw new Error(txt || `HTTP ${res.status}`)
+      throw new Error(await responseError(res, 'Could not load the leases'))
     }
 
     const data = await res.json()
@@ -180,15 +178,7 @@ export default function DHCPandDNS(): JSX.Element {
     })
 
     if (!res.ok) {
-      const txt = await res.text().catch(() => '')
-      let message = txt || 'Add failed'
-      try {
-        const parsed = JSON.parse(txt) as { error?: string }
-        if (parsed.error) message = parsed.error
-      } catch {
-        // Keep the plain response if it is not JSON.
-      }
-      throw new Error(message)
+      throw new Error(await responseError(res, 'Add failed'))
     }
   }, [])
 
@@ -201,8 +191,7 @@ export default function DHCPandDNS(): JSX.Element {
     )
 
     if (!res.ok) {
-      const txt = await res.text().catch(() => '')
-      throw new Error(txt || 'Delete failed')
+      throw new Error(await responseError(res, 'Delete failed'))
     }
   }, [])
 
@@ -498,8 +487,7 @@ export default function DHCPandDNS(): JSX.Element {
                       onChange={(e) => handleFormChange('ipaddr', e.target.value)}
                     />
                     <div className="text-xs text-muted-foreground">
-                      Allowed range: {STATIC_LEASE_PREFIX}.{STATIC_LEASE_MIN_HOST}–
-                      {STATIC_LEASE_PREFIX}.{STATIC_LEASE_MAX_HOST}
+                      {STATIC_LEASE_PREFIX}.{STATIC_LEASE_MIN_HOST} or above, within the LAN
                     </div>
                   </div>
                 </div>

@@ -158,7 +158,7 @@ function validateSSIDPassword(label: string, ssidRaw: string, password: string):
   if (!ssid) return `${label} SSID cannot be empty.`
   if (ssid.length > 32) return `${label} SSID should be 32 characters or less.`
 
-  if (password && password.length < 8) {
+  if (password.length < 8) {
     return `${label} password must be at least 8 characters.`
   }
 

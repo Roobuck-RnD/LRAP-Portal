@@ -35,7 +35,7 @@ const ROUTE_BREADCRUMB: Record<string, { group: string; label: string }> = {
   '/mountpoints': { group: 'System', label: 'Mount Points' },
   '/ledconfiguration': { group: 'System', label: 'LED Configuration' },
   '/interfaces': { group: 'Network', label: 'Interfaces' },
-  '/DHCPandDNS': { group: 'Network', label: 'DHCP and DNS' },
+  '/DHCPandDNS': { group: 'Network', label: 'Static Leases' },
   '/hostnames': { group: 'Network', label: 'Hostnames' },
   '/staticroutes': { group: 'Network', label: 'Static Routes' },
   '/vlans': { group: 'Network', label: 'VLANs' },

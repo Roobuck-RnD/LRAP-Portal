@@ -730,7 +730,7 @@ func firmwareUnpackLRAPBundle(path string) (firmwareUnpackedBundle, error) {
 	}
 	bundleSize := stat.Size()
 	if bundleSize < 12 {
-		return firmwareUnpackedBundle{}, fmt.Errorf("bad magic: not a LRantenna firmware package")
+		return firmwareUnpackedBundle{}, fmt.Errorf("not an LRAP firmware package")
 	}
 
 	header := make([]byte, 12)
@@ -739,7 +739,7 @@ func firmwareUnpackLRAPBundle(path string) (firmwareUnpackedBundle, error) {
 	}
 
 	if string(header[:8]) != firmwareBundleMagic {
-		return firmwareUnpackedBundle{}, fmt.Errorf("bad magic: not a LRantenna firmware package")
+		return firmwareUnpackedBundle{}, fmt.Errorf("not an LRAP firmware package")
 	}
 
 	manifestLen := binary.BigEndian.Uint32(header[8:12])

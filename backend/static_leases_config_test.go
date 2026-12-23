@@ -3,6 +3,7 @@ package main
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestStaticLeaseValidateAssignment(t *testing.T) {
@@ -14,30 +15,73 @@ func TestStaticLeaseValidateAssignment(t *testing.T) {
 		name    string
 		mac     string
 		ip      string
+		netmask string
 		wantErr string
 	}{
 		{
-			name: "valid static address",
+			name: "first address after the reserved ones",
 			mac:  "AA:BB:CC:DD:EE:02",
 			ip:   "10.10.18.6",
 		},
 		{
-			name:    "system reserved address",
+			name:    "antenna protected pool",
 			mac:     "AA:BB:CC:DD:EE:02",
-			ip:      "10.10.18.2",
+			ip:      "10.10.18.5",
+			wantErr: "must be between 10.10.18.6 and 10.10.19.254",
+		},
+		{
+			name:    "router address",
+			mac:     "AA:BB:CC:DD:EE:02",
+			ip:      "10.10.18.1",
 			wantErr: "must be between",
 		},
 		{
-			name:    "dynamic pool address",
-			mac:     "AA:BB:CC:DD:EE:02",
-			ip:      "10.10.18.100",
-			wantErr: "must be between",
+			name: "dynamic pool address",
+			mac:  "AA:BB:CC:DD:EE:02",
+			ip:   "10.10.18.150",
 		},
 		{
-			name:    "outside fixed static prefix",
+			name: "upper half of a /23",
+			mac:  "AA:BB:CC:DD:EE:02",
+			ip:   "10.10.19.20",
+		},
+		{
+			name:    "network address",
+			mac:     "AA:BB:CC:DD:EE:02",
+			ip:      "10.10.18.0",
+			wantErr: "outside the current LAN subnet",
+		},
+		{
+			name:    "broadcast address",
+			mac:     "AA:BB:CC:DD:EE:02",
+			ip:      "10.10.19.255",
+			wantErr: "outside the current LAN subnet",
+		},
+		{
+			name:    "outside the subnet",
+			mac:     "AA:BB:CC:DD:EE:02",
+			ip:      "10.10.20.20",
+			wantErr: "outside the current LAN subnet",
+		},
+		{
+			name:    "outside a /24",
 			mac:     "AA:BB:CC:DD:EE:02",
 			ip:      "10.10.19.20",
-			wantErr: "must be between",
+			netmask: "255.255.255.0",
+			wantErr: "outside the current LAN subnet",
+		},
+		{
+			name:    "top of a /24",
+			mac:     "AA:BB:CC:DD:EE:02",
+			ip:      "10.10.18.254",
+			netmask: "255.255.255.0",
+		},
+		{
+			name:    "range named for a /24",
+			mac:     "AA:BB:CC:DD:EE:02",
+			ip:      "10.10.18.3",
+			netmask: "255.255.255.0",
+			wantErr: "must be between 10.10.18.6 and 10.10.18.254",
 		},
 		{
 			name:    "duplicate address",
@@ -54,12 +98,16 @@ func TestStaticLeaseValidateAssignment(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			netmask := tt.netmask
+			if netmask == "" {
+				netmask = "255.255.254.0"
+			}
 			err := staticLeaseValidateAssignment(
 				existing,
 				tt.mac,
 				tt.ip,
 				"10.10.18.1",
-				"255.255.254.0",
+				netmask,
 			)
 			if tt.wantErr == "" {
 				if err != nil {
@@ -72,6 +120,33 @@ func TestStaticLeaseValidateAssignment(t *testing.T) {
 			}
 			if got := staticLeaseErrorStatus(err); got != 400 {
 				t.Fatalf("staticLeaseErrorStatus() = %d, want 400", got)
+			}
+		})
+	}
+}
+
+func TestStaticLeaseLeasedTo(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	leases := strings.Join([]string{
+		"1800003600 aa:bb:cc:dd:ee:01 10.10.18.150 phone *",
+		"1799990000 aa:bb:cc:dd:ee:02 10.10.18.151 gone *",
+		"0 aa:bb:cc:dd:ee:03 10.10.18.152 forever *",
+		"garbage",
+	}, "\n")
+
+	tests := []struct {
+		name, ip, mac, want string
+	}{
+		{"leased to another device", "10.10.18.150", "AA:BB:CC:DD:EE:09", "AA:BB:CC:DD:EE:01"},
+		{"leased to the same device", "10.10.18.150", "aa-bb-cc-dd-ee-01", ""},
+		{"expired lease", "10.10.18.151", "AA:BB:CC:DD:EE:09", ""},
+		{"lease that never expires", "10.10.18.152", "AA:BB:CC:DD:EE:09", "AA:BB:CC:DD:EE:03"},
+		{"free address", "10.10.18.153", "AA:BB:CC:DD:EE:09", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := staticLeaseLeasedTo(leases, tt.ip, tt.mac, now); got != tt.want {
+				t.Fatalf("staticLeaseLeasedTo() = %q, want %q", got, tt.want)
 			}
 		})
 	}

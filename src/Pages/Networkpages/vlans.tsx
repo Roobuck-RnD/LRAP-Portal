@@ -156,7 +156,12 @@ export default function VLANs(): JSX.Element {
 
   // apply sends one change, then confirms it. A change the browser cannot
   // confirm -- because it cut this browser off -- is undone by the router.
-  const apply = async (what: string, request: () => Promise<Response>): Promise<string | null> => {
+  // It reports whether the change stands; error is the router's refusal, to show
+  // where the change was made. A change lost or undone has its toast already.
+  const apply = async (
+    what: string,
+    request: () => Promise<Response>
+  ): Promise<{ ok: true } | { ok: false; error?: string }> => {
     setApplying(what)
     try {
       let res: Response
@@ -166,9 +171,9 @@ export default function VLANs(): JSX.Element {
         toast.error('Lost contact with the router', {
           description: 'If the change cut this connection, the router undoes it within a minute.'
         })
-        return null
+        return { ok: false }
       }
-      if (!res.ok) return await errorOf(res)
+      if (!res.ok) return { ok: false, error: await errorOf(res) }
       const { change_id } = await res.json()
       const confirmed = await apiFetch('/api/net/vlans/confirm', {
         method: 'POST',
@@ -179,9 +184,9 @@ export default function VLANs(): JSX.Element {
         toast.error('The change was undone', {
           description: 'The router did not receive the confirmation in time.'
         })
-        return null
+        return { ok: false }
       }
-      return null
+      return { ok: true }
     } finally {
       setApplying('')
       void load()
@@ -205,15 +210,15 @@ export default function VLANs(): JSX.Element {
     })
     const isNew = editing === 0
     setFormError('')
-    const failed = await apply(isNew ? `Adding VLAN ${vid}` : `Changing VLAN ${vid}`, () =>
+    const outcome = await apply(isNew ? `Adding VLAN ${vid}` : `Changing VLAN ${vid}`, () =>
       apiFetch(isNew ? '/api/net/vlans' : `/api/net/vlans?vid=${vid}`, {
         method: isNew ? 'POST' : 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body
       })
     )
-    if (failed) {
-      setFormError(failed)
+    if (!outcome.ok) {
+      if (outcome.error) setFormError(outcome.error)
       return
     }
     setEditing(null)
@@ -228,11 +233,11 @@ export default function VLANs(): JSX.Element {
       destructive: true
     })
     if (!ok) return
-    const failed = await apply(`Deleting VLAN ${v.vid}`, () =>
+    const outcome = await apply(`Deleting VLAN ${v.vid}`, () =>
       apiFetch(`/api/net/vlans?vid=${v.vid}`, { method: 'DELETE' })
     )
-    if (failed) toast.error(`VLAN ${v.vid} was not deleted`, { description: failed })
-    else toast.success(`VLAN ${v.vid} deleted`)
+    if (outcome.ok) toast.success(`VLAN ${v.vid} deleted`)
+    else if (outcome.error) toast.error(`VLAN ${v.vid} was not deleted`, { description: outcome.error })
   }
 
   const set = <K extends keyof Form>(key: K, value: Form[K]) => setForm((f) => ({ ...f, [key]: value }))

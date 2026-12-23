@@ -1,7 +1,7 @@
 import type { JSX } from 'react'
 import { useEffect, useState, useCallback, useMemo } from 'react'
 import { useCurrentAllModuleStore } from '@/states/allModuleState'
-import { apiFetch } from '@/utils/http'
+import { apiFetch, responseError } from '@/utils/http'
 import { Trash2, Plus, Save, Route } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -137,8 +137,7 @@ export default function StaticRoutes(): JSX.Element {
     })
 
     if (!res.ok) {
-      const txt = await res.text().catch(() => '')
-      throw new Error(txt || `HTTP ${res.status}`)
+      throw new Error(await responseError(res, 'Could not load the routes'))
     }
 
     const data = await res.json()
@@ -165,8 +164,7 @@ export default function StaticRoutes(): JSX.Element {
     })
 
     if (!res.ok) {
-      const txt = await res.text().catch(() => '')
-      throw new Error(txt || 'Add failed')
+      throw new Error(await responseError(res, 'Add failed'))
     }
   }, [])
 
@@ -179,8 +177,7 @@ export default function StaticRoutes(): JSX.Element {
     )
 
     if (!res.ok) {
-      const txt = await res.text().catch(() => '')
-      throw new Error(txt || 'Delete failed')
+      throw new Error(await responseError(res, 'Delete failed'))
     }
   }, [])
 

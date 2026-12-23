@@ -2,7 +2,7 @@ import type { JSX } from 'react'
 import { useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { useCurrentAllModuleStore } from '@/states/allModuleState'
-import { apiFetch } from '@/utils/http'
+import { apiFetch, responseError } from '@/utils/http'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -45,6 +45,35 @@ const DEFAULT_SYSTEM_CONFIG: SystemConfig = {
   localtime: 'Loading...'
 }
 
+// The router reports its wall-clock time as "YYYY-MM-DD HH:MM:SS". The page
+// keeps it running from there, without converting time zones: the value is
+// held as if it were UTC and printed back the same way.
+const CLOCK_PATTERN = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})$/
+
+function parseRouterClock(value: string): number | null {
+  const m = CLOCK_PATTERN.exec(value.trim())
+  if (!m) return null
+  return Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6])
+}
+
+function formatRouterClock(ms: number): string {
+  const d = new Date(ms)
+  const two = (n: number) => String(n).padStart(2, '0')
+  return `${d.getUTCFullYear()}-${two(d.getUTCMonth() + 1)}-${two(d.getUTCDate())} ${two(d.getUTCHours())}:${two(d.getUTCMinutes())}:${two(d.getUTCSeconds())}`
+}
+
+// Matches the router's own check (backend/system_general.go).
+const HOSTNAME_PATTERN = /^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/
+
+function hostnameError(hostname: string): string | null {
+  const name = hostname.trim()
+  if (!name) return 'Enter a hostname.'
+  if (!HOSTNAME_PATTERN.test(name)) {
+    return 'The hostname may have up to 63 letters, digits and hyphens, and cannot start or end with a hyphen.'
+  }
+  return null
+}
+
 // ---------- Main Container ----------
 function SystemSettings(): JSX.Element {
   const { currentAllModule } = useCurrentAllModuleStore()
@@ -63,6 +92,17 @@ function SystemSettings(): JSX.Element {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [warnings, setWarnings] = useState<string[]>([])
+  // The router's clock as last read, and when; null until a fresh read.
+  const [clock, setClock] = useState<{ base: number; at: number } | null>(null)
+  const [now, setNow] = useState(() => Date.now())
+
+  useEffect(() => {
+    if (!clock) return
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [clock])
+
+  const localTime = clock ? formatRouterClock(clock.base + (now - clock.at)) : config.localtime
 
   const acModule = useMemo<Module | undefined>(() => {
     return (
@@ -92,6 +132,10 @@ function SystemSettings(): JSX.Element {
       const data = (await res.json()) as SystemConfig
       setPageDataCache(SYSTEM_CONFIG_CACHE_KEY, data)
       setConfig(data)
+      const base = parseRouterClock(data.localtime)
+      const at = Date.now()
+      setClock(base === null ? null : { base, at })
+      setNow(at)
       setError(null)
     } catch (err: unknown) {
       if (!isBackground) {
@@ -127,6 +171,12 @@ function SystemSettings(): JSX.Element {
   }, [cachedConfigAtMount])
 
   const handleSave = async () => {
+    const invalid = hostnameError(config.hostname)
+    if (invalid) {
+      setError(invalid)
+      toast.error('Error', { description: invalid })
+      return
+    }
     setSaving(true)
     setError(null)
     setWarnings([])
@@ -144,8 +194,7 @@ function SystemSettings(): JSX.Element {
       })
 
       if (!res.ok) {
-        const text = await res.text().catch(() => '')
-        throw new Error(text || 'Save failed')
+        throw new Error(await responseError(res, 'Save failed'))
       }
 
       const result = (await res.json().catch(() => null)) as SaveResponse | null
@@ -202,11 +251,11 @@ function SystemSettings(): JSX.Element {
                     Local Time
                   </Label>
                   <div className="flex w-full items-center justify-between rounded border border-border bg-muted px-3 py-2 font-mono text-sm text-foreground">
-                    <span>{config.localtime}</span>
+                    <span>{localTime}</span>
                     <span className="h-2 w-2 animate-pulse rounded-full bg-success" />
                   </div>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    Exact clock time still depends on NTP/system clock sync.
+                    The router sets its clock from internet time servers.
                   </p>
                 </div>
 
@@ -221,7 +270,7 @@ function SystemSettings(): JSX.Element {
                     onChange={(e) => setConfig({ ...config, hostname: e.target.value })}
                   />
                   <p className="mt-1 text-xs text-muted-foreground">
-                    This name identifies the device across the interface.
+                    Up to 63 letters, digits and hyphens. This name identifies the router on your network.
                   </p>
                 </div>
 

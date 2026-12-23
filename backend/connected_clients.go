@@ -144,11 +144,15 @@ func connectedClientsHandler(w http.ResponseWriter, r *http.Request) {
 	mainModule := ccBuildMainModule(leases, arpByMAC)
 	apModules := ccBuildAPModules(leases, arpByMAC)
 
-	modules := make([]ConnectedClientModule, 0, 1+len(apModules))
+	linkedPorts := managedAntennaLinkedPortIndexes()
+	offline := ccOfflineAntennaModules(linkedPorts, apModules)
+
+	modules := make([]ConnectedClientModule, 0, 1+len(apModules)+len(offline))
 	modules = append(modules, mainModule)
 	modules = append(modules, apModules...)
+	modules = append(modules, offline...)
 
-	expectedAntennaCount := ccExpectedAntennaCount()
+	expectedAntennaCount := len(linkedPorts)
 	if expectedAntennaCount < len(apModules) {
 		expectedAntennaCount = len(apModules)
 	}
@@ -197,12 +201,36 @@ func ccDropBackhaulStations(modules []ConnectedClientModule, backhaulStations ma
 	return dropped
 }
 
-// ccExpectedAntennaCount uses the physical AC LAN links as the expected module
-// count. In this product lan1-lan4 are dedicated Antenna uplinks, so a carrier
-// that is up but has no successfully queried AP means collection is recovering;
-// it must never be reported to the UI as a genuine zero-client result.
-func ccExpectedAntennaCount() int {
-	return len(managedAntennaLinkedPortIndexes())
+// The physical AC LAN links are the expected module count. In this product
+// lan1-lan4 are dedicated Antenna uplinks, so a carrier that is up but has no
+// successfully queried AP means collection is recovering; it must never be
+// reported to the UI as a genuine zero-client result.
+
+// ccOfflineAntennaModules gives a card for each Antenna uplink whose link is up
+// but whose Antenna did not answer, so the page shows it as Offline instead of
+// leaving it out. An Antenna without power has no link and cannot be told from
+// an empty port, so it is not listed.
+func ccOfflineAntennaModules(linkedPorts []int, answered []ConnectedClientModule) []ConnectedClientModule {
+	present := make(map[string]bool, len(answered))
+	for _, mod := range answered {
+		present[mod.ModuleID] = true
+	}
+	var out []ConnectedClientModule
+	for _, portIndex := range linkedPorts {
+		id := managedAntennaModuleID(portIndex)
+		if present[id] {
+			continue
+		}
+		out = append(out, ConnectedClientModule{
+			ModuleID: id,
+			Name:     apDisplayName("", portIndex),
+			Type:     "ap",
+			Port:     "lan" + strconv.Itoa(portIndex),
+			Online:   false,
+			Clients:  []ConnectedClient{},
+		})
+	}
+	return out
 }
 
 // ---------- Main Module ----------
